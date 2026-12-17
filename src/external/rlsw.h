@@ -53,7 +53,7 @@
 *
 *           #define RLSW_FRAMEBUFFER_OUTPUT_BGRA      true
 *           #define RLSW_FRAMEBUFFER_COLOR_TYPE       R8G8B8A8
-*           #define RLSW_FRAMEBUFFER_DEPTH_TYPE       D32
+*           #define RLSW_FRAMEBUFFER_DEPTH_TYPE       D32   // Or D16, D8, NONE
 *           #define RLSW_MAX_PROJECTION_STACK_SIZE    2
 *           #define RLSW_MAX_MODELVIEW_STACK_SIZE     8
 *           #define RLSW_MAX_TEXTURE_STACK_SIZE       2
@@ -103,7 +103,7 @@
     #define RLSW_FRAMEBUFFER_COLOR_TYPE     R8G8B8A8    // Or R5G6B5, R3G3B2, etc; see `sw_pixelformat_t`
 #endif
 #ifndef RLSW_FRAMEBUFFER_DEPTH_TYPE
-    #define RLSW_FRAMEBUFFER_DEPTH_TYPE     D32         // Or D16, D8
+    #define RLSW_FRAMEBUFFER_DEPTH_TYPE     D32         // Or D16, D8, NONE
 #endif
 #ifndef RLSW_MAX_PROJECTION_STACK_SIZE
     #define RLSW_MAX_PROJECTION_STACK_SIZE  2
@@ -795,7 +795,7 @@ SWAPI void swGetFramebufferAttachmentParameteriv(SWattachment attachment, SWatta
     #define SW_ALIGN(x) // Do nothing if not available
 #endif
 
-#if defined(NDEBUG)
+#if defined(NDEBUG) || defined(__OPTIMIZE__) || (defined(_MSC_VER) && !defined(_DEBUG))
     #if defined(_MSC_VER)
         #define SW_INLINE __forceinline
     #elif defined(__GNUC__) || defined(__clang__)
@@ -873,12 +873,26 @@ SWAPI void swGetFramebufferAttachmentParameteriv(SWattachment attachment, SWatta
 #endif
 
 // ESP-DSP acceleration: ESP-IDF ships an optimized math library that includes
-// `dspm_mult_4x4x4_f32` (4x4 matrix multiply) and `dspm_mult_4x4x1_f32` (matrix * vector)
-// These are S3-tuned hand-vectorized kernels that beat the scalar versions for both throughput and code-size
+// `dspm_mult_4x4x4_f32` (4x4 matrix multiply), `dspm_mult_4x4x1_f32` (matrix*vector),
+// and `dsps_memcpy`/`dsps_memset` (vectorized memory copy/fill on ESP32-S3)
 // Detection is opt-in to keep the dependency optional: define SW_USE_ESP_DSP from your build system
 #if defined(ESP_PLATFORM) && defined(SW_USE_ESP_DSP)
     #define SW_HAS_ESP_DSP
     #include "dspm_mult.h"
+    #if defined(__has_include)
+        #if __has_include("dsps_mem.h")
+            #define SW_HAS_ESP_DSP_MEM
+            #include "dsps_mem.h"
+        #endif
+    #endif
+#endif
+
+#if defined(SW_HAS_ESP_DSP_MEM)
+    #define SW_MEMCPY(dst, src, sz) dsps_memcpy((dst), (src), (sz))
+    #define SW_MEMSET(dst, val, sz) dsps_memset((dst), (uint8_t)(val), (sz))
+#else
+    #define SW_MEMCPY(dst, src, sz) memcpy((dst), (src), (sz))
+    #define SW_MEMSET(dst, val, sz) memset((dst), (int)(uint8_t)(val), (sz))
 #endif
 
 #ifdef __cplusplus
@@ -913,11 +927,27 @@ SWAPI void swGetFramebufferAttachmentParameteriv(SWattachment attachment, SWatta
 #define SW_FRAMEBUFFER_COLOR_GET(c,p,o)     SW_CONCATX(sw_pixel_read_color_, RLSW_FRAMEBUFFER_COLOR_TYPE)((c),(p),(o))
 #define SW_FRAMEBUFFER_COLOR_SET(p,c,o)     SW_CONCATX(sw_pixel_write_color_, RLSW_FRAMEBUFFER_COLOR_TYPE)((p),(c),(o))
 
-#define SW_FRAMEBUFFER_DEPTH_GET(p,o)       SW_CONCATX(sw_pixel_read_depth_, RLSW_FRAMEBUFFER_DEPTH_TYPE)((p),(o))
-#define SW_FRAMEBUFFER_DEPTH_SET(p,d,o)     SW_CONCATX(sw_pixel_write_depth_, RLSW_FRAMEBUFFER_DEPTH_TYPE)((p),(d),(o))
+// Token helper avoids defining NONE, which is also a rasterizer-state token
+#define SW_DEPTH_TYPE_IS_NONE_NONE      1
+#define SW_DEPTH_TYPE_IS_NONE_D8        0
+#define SW_DEPTH_TYPE_IS_NONE_D16       0
+#define SW_DEPTH_TYPE_IS_NONE_D32       0
+#define SW_DEPTH_TYPE_IS_NONE_I(x)      SW_DEPTH_TYPE_IS_NONE_##x
+#define SW_DEPTH_TYPE_IS_NONE(x)        SW_DEPTH_TYPE_IS_NONE_I(x)
+
+// Keep depth rasterizer and FBO depth textures compiling with D8 when
+// RLSW_FRAMEBUFFER_DEPTH_TYPE is NONE; only the default depth buffer is skipped
+#if SW_DEPTH_TYPE_IS_NONE(RLSW_FRAMEBUFFER_DEPTH_TYPE)
+    #define RLSW_FRAMEBUFFER_DEPTH_CODE_TYPE D8
+#else
+    #define RLSW_FRAMEBUFFER_DEPTH_CODE_TYPE RLSW_FRAMEBUFFER_DEPTH_TYPE
+#endif
+
+#define SW_FRAMEBUFFER_DEPTH_GET(p,o)       SW_CONCATX(sw_pixel_read_depth_, RLSW_FRAMEBUFFER_DEPTH_CODE_TYPE)((p),(o))
+#define SW_FRAMEBUFFER_DEPTH_SET(p,d,o)     SW_CONCATX(sw_pixel_write_depth_, RLSW_FRAMEBUFFER_DEPTH_CODE_TYPE)((p),(d),(o))
 
 #define SW_FRAMEBUFFER_COLOR_FORMAT         SW_CONCATX(SW_PIXELFORMAT_COLOR_, RLSW_FRAMEBUFFER_COLOR_TYPE)
-#define SW_FRAMEBUFFER_DEPTH_FORMAT         SW_CONCATX(SW_PIXELFORMAT_DEPTH_, RLSW_FRAMEBUFFER_DEPTH_TYPE)
+#define SW_FRAMEBUFFER_DEPTH_FORMAT         SW_CONCATX(SW_PIXELFORMAT_DEPTH_, RLSW_FRAMEBUFFER_DEPTH_CODE_TYPE)
 
 #define SW_FRAMEBUFFER_COLOR_SIZE           SW_PIXELFORMAT_SIZE[SW_FRAMEBUFFER_COLOR_FORMAT]
 #define SW_FRAMEBUFFER_DEPTH_SIZE           SW_PIXELFORMAT_SIZE[SW_FRAMEBUFFER_DEPTH_FORMAT]
@@ -932,6 +962,9 @@ SWAPI void swGetFramebufferAttachmentParameteriv(SWattachment attachment, SWatta
 
 #define SW_BLEND_FLAG_NOOP                  (1 << 0)
 #define SW_BLEND_FLAG_NEEDS_ALPHA           (1 << 1)
+#define SW_BLEND_FLAG_ZERO_ALPHA_NOOP       (1 << 2)
+#define SW_BLEND_FLAG_OPAQUE_ALPHA_SRC      (1 << 3)
+#define SW_BLEND_FLAG_ALPHA_OVER            (1 << 4)
 
 //----------------------------------------------------------------------------------
 // Module Types and Structures Definition
@@ -1075,19 +1108,21 @@ typedef struct {
     float pointRadius;                      // Rasterized point radius
     float lineWidth;                        // Rasterized line width
 
-    sw_matrix_t stackProjection[RLSW_MAX_PROJECTION_STACK_SIZE]; // Projection matrix stack for push/pop operations
-    sw_matrix_t stackModelview[RLSW_MAX_MODELVIEW_STACK_SIZE]; // Modelview matrix stack for push/pop operations
-    sw_matrix_t stackTexture[RLSW_MAX_TEXTURE_STACK_SIZE]; // Texture matrix stack for push/pop operations
+    SW_ALIGN(16) sw_matrix_t stackProjection[RLSW_MAX_PROJECTION_STACK_SIZE]; // Projection matrix stack for push/pop operations
+    SW_ALIGN(16) sw_matrix_t stackModelview[RLSW_MAX_MODELVIEW_STACK_SIZE]; // Modelview matrix stack for push/pop operations
+    SW_ALIGN(16) sw_matrix_t stackTexture[RLSW_MAX_TEXTURE_STACK_SIZE]; // Texture matrix stack for push/pop operations
     uint32_t stackProjectionCounter;        // Counter for matrix stack operations
     uint32_t stackModelviewCounter;         // Counter for matrix stack operations
     uint32_t stackTextureCounter;           // Counter for matrix stack operations
     SWmatrix currentMatrixMode;             // Current matrix mode (e.g., sw_MODELVIEW, sw_PROJECTION)
     sw_matrix_t *currentMatrix;             // Pointer to the currently used matrix according to the mode
-    sw_matrix_t matMVP;                     // Model view projection matrix, calculated and used internally
+    SW_ALIGN(16) sw_matrix_t matMVP;        // Model view projection matrix, calculated and used internally
 #ifdef SW_HAS_ESP_DSP
-    float matMVP_rm[16];                    // Row-major MVP, kept in sync for esp-dsp dspm_mult_4x4x1_f32 vertex transform
+    SW_ALIGN(16) float matMVP_rm[16];       // Row-major MVP, kept in sync for esp-dsp dspm_mult_4x4x1_f32 vertex transform
 #endif
     bool isDirtyMVP;                        // Indicates if the MVP matrix should be rebuilt
+    bool matMVPIs2DAffine;                  // MVP keeps z=0 and w=1 for 2D positions
+    bool textureMatrixIsIdentity;           // Skip texture-coordinate matrix multiplies when identity
 
     sw_handle_t boundFramebufferId;         // Framebuffer currently bound
     sw_texture_t *colorBuffer;              // Color buffer currently bound
@@ -1235,7 +1270,7 @@ static void sw_matrix_mul_rst(float *SW_RESTRICT dst, const float *SW_RESTRICT l
 
 static SW_INLINE void sw_matrix_mul(sw_matrix_t dst, const sw_matrix_t left, const sw_matrix_t right)
 {
-    float result[16];
+    SW_ALIGN(16) float result[16] = { 0 };
     sw_matrix_mul_rst(result, left, right);
     for (int i = 0; i < 16; i++) dst[i] = result[i];
 }
@@ -1273,7 +1308,21 @@ static SW_INLINE float sw_saturate(float x)
 
 static SW_INLINE float sw_fract(float x)
 {
-    return (x - floorf(x));
+    // Avoid libm floorf() calls on UV and screen coordinates; for |x| < 2^23
+    // truncation plus one adjustment matches floor(), and larger/non-finite inputs have 0 fraction
+    if ((x >= 0.0f) && (x < 1.0f)) return x;
+
+    const float intLimit = 8388608.0f;
+    if ((x > -intLimit) && (x < intLimit))
+    {
+        int i = (int)x;
+        if ((float)i > x) i--;
+        float r = x - (float)i;
+        // Tiny negatives where x - (i - 1) rounds to 1.0f must stay strictly below 1.0f
+        return (r < 1.0f)? r : 0x1.fffffep-1f;
+    }
+
+    return 0.0f;
 }
 
 static SW_INLINE float sw_rcp(float x)
@@ -1470,6 +1519,98 @@ static SW_INLINE void sw_color_to_color8(uint8_t *SW_RESTRICT dst, const float *
     dst[3] = (uint8_t)(src[3]*255.0f);
 #endif
 }
+
+typedef union {
+    uint8_t u8[16];
+    uint16_t u16[8];
+    uint32_t u32[4];
+} sw_pixel_buf_t;
+
+#if defined(__GNUC__) || defined(__clang__)
+    #define SW_HAS_ALIAS_STORE 1
+    typedef uint16_t __attribute__((__may_alias__)) sw_u16_alias_t;
+    typedef uint32_t __attribute__((__may_alias__)) sw_u32_alias_t;
+#elif defined(_MSC_VER)
+    #define SW_HAS_ALIAS_STORE 1
+    typedef uint16_t sw_u16_alias_t;
+    typedef uint32_t sw_u32_alias_t;
+#else
+    #define SW_HAS_ALIAS_STORE 0
+#endif
+
+// Fill a contiguous pixel span using strict-aliasing-safe packed stores
+// or SW_MEMSET instead of per-pixel float unpacking
+static SW_INLINE void sw_fill_span(uint8_t *dst, int count, int pixelSize, sw_pixel_buf_t px)
+{
+    if (count <= 0) return;
+
+    if (pixelSize == 1)
+    {
+        if (count >= 16) SW_MEMSET(dst, px.u8[0], (size_t)count);
+        else
+        {
+            for (int i = 0; i < count; i++) dst[i] = px.u8[0];
+        }
+        return;
+    }
+
+    if (pixelSize == 2)
+    {
+        if ((px.u8[0] == px.u8[1]) && (count >= 8))
+        {
+            SW_MEMSET(dst, px.u8[0], (size_t)count*2);
+            return;
+        }
+
+#if SW_HAS_ALIAS_STORE
+        if (((uintptr_t)dst & 1u) == 0)
+        {
+            sw_u16_alias_t *dst16 = (sw_u16_alias_t *)dst;
+            uint16_t px16 = px.u16[0];
+            int i = 0;
+
+            if (((uintptr_t)dst16 & 3u) != 0)
+            {
+                dst16[0] = px16;
+                i = 1;
+            }
+
+            uint32_t px32 = ((uint32_t)px16 << 16) | px16;
+            sw_u32_alias_t *dst32 = (sw_u32_alias_t *)(dst16 + i);
+            int pairs = (count - i) >> 1;
+            for (int n = 0; n < pairs; n++) dst32[n] = px32;
+            if ((count - i) & 1) dst16[count - 1] = px16;
+            return;
+        }
+#endif
+    }
+
+    if (pixelSize == 4)
+    {
+        uint32_t px32 = px.u32[0];
+        if ((px32 == (uint32_t)px.u8[0]*0x01010101u) && (count >= 4))
+        {
+            SW_MEMSET(dst, px.u8[0], (size_t)count*4);
+            return;
+        }
+
+#if SW_HAS_ALIAS_STORE
+        if (((uintptr_t)dst & 3u) == 0)
+        {
+            sw_u32_alias_t *dst32 = (sw_u32_alias_t *)dst;
+            for (int i = 0; i < count; i++) dst32[i] = px32;
+            return;
+        }
+#endif
+    }
+
+    for (int i = 0; i < count; i++, dst += pixelSize)
+    {
+        for (int b = 0; b < pixelSize; b++) dst[b] = px.u8[b];
+    }
+}
+
+#undef SW_HAS_ALIAS_STORE
 //-------------------------------------------------------------------------------------------
 
 // Object pool functions
@@ -1524,7 +1665,7 @@ static sw_handle_t sw_pool_alloc(sw_pool_t *pool)
     pool->gen[index] = SW_POOL_SLOT_LIVE | ver;
 
     uint8_t *slot = (uint8_t *)pool->data + index*pool->stride;
-    for (size_t i = 0; i < pool->stride; i++) slot[i] = 0;
+    SW_MEMSET(slot, 0, pool->stride);
 
     return (sw_handle_t)index;
 }
@@ -1710,7 +1851,7 @@ static bool sw_pixel_is_depth_format(sw_pixelformat_t format)
     return false;
 }
 
-static void sw_pixel_read_color8_GRAYSCALE(uint8_t *SW_RESTRICT color, const void *SW_RESTRICT pixels, uint32_t offset)
+static SW_INLINE void sw_pixel_read_color8_GRAYSCALE(uint8_t *SW_RESTRICT color, const void *SW_RESTRICT pixels, uint32_t offset)
 {
     uint8_t gray = ((const uint8_t *)pixels)[offset];
     color[0] = gray;
@@ -1719,7 +1860,7 @@ static void sw_pixel_read_color8_GRAYSCALE(uint8_t *SW_RESTRICT color, const voi
     color[3] = 255;
 }
 
-static void sw_pixel_read_color8_GRAYALPHA(uint8_t *SW_RESTRICT color, const void *SW_RESTRICT pixels, uint32_t offset)
+static SW_INLINE void sw_pixel_read_color8_GRAYALPHA(uint8_t *SW_RESTRICT color, const void *SW_RESTRICT pixels, uint32_t offset)
 {
     const uint8_t *src = &((const uint8_t *)pixels)[offset*2];
     color[0] = src[0];
@@ -1728,7 +1869,7 @@ static void sw_pixel_read_color8_GRAYALPHA(uint8_t *SW_RESTRICT color, const voi
     color[3] = src[1];
 }
 
-static void sw_pixel_read_color8_R3G3B2(uint8_t *SW_RESTRICT color, const void *SW_RESTRICT pixels, uint32_t offset)
+static SW_INLINE void sw_pixel_read_color8_R3G3B2(uint8_t *SW_RESTRICT color, const void *SW_RESTRICT pixels, uint32_t offset)
 {
     uint8_t pixel = ((const uint8_t *)pixels)[offset];
     color[0] = sw_expand_3to8((pixel >> 5) & 0x07);
@@ -1737,7 +1878,7 @@ static void sw_pixel_read_color8_R3G3B2(uint8_t *SW_RESTRICT color, const void *
     color[3] = 255;
 }
 
-static void sw_pixel_read_color8_R5G6B5(uint8_t *SW_RESTRICT color, const void *SW_RESTRICT pixels, uint32_t offset)
+static SW_INLINE void sw_pixel_read_color8_R5G6B5(uint8_t *SW_RESTRICT color, const void *SW_RESTRICT pixels, uint32_t offset)
 {
     uint16_t pixel = ((const uint16_t *)pixels)[offset];
     color[0] = sw_expand_5to8((pixel >> 11) & 0x1F);
@@ -1746,7 +1887,7 @@ static void sw_pixel_read_color8_R5G6B5(uint8_t *SW_RESTRICT color, const void *
     color[3] = 255;
 }
 
-static void sw_pixel_read_color8_R8G8B8(uint8_t *SW_RESTRICT color, const void *SW_RESTRICT pixels, uint32_t offset)
+static SW_INLINE void sw_pixel_read_color8_R8G8B8(uint8_t *SW_RESTRICT color, const void *SW_RESTRICT pixels, uint32_t offset)
 {
     const uint8_t *src = &((const uint8_t *)pixels)[offset*3];
     color[0] = src[0];
@@ -1755,7 +1896,7 @@ static void sw_pixel_read_color8_R8G8B8(uint8_t *SW_RESTRICT color, const void *
     color[3] = 255;
 }
 
-static void sw_pixel_read_color8_R5G5B5A1(uint8_t *SW_RESTRICT color, const void *SW_RESTRICT pixels, uint32_t offset)
+static SW_INLINE void sw_pixel_read_color8_R5G5B5A1(uint8_t *SW_RESTRICT color, const void *SW_RESTRICT pixels, uint32_t offset)
 {
     uint16_t pixel = ((const uint16_t *)pixels)[offset];
     color[0] = sw_expand_5to8((pixel >> 11) & 0x1F);
@@ -1764,7 +1905,7 @@ static void sw_pixel_read_color8_R5G5B5A1(uint8_t *SW_RESTRICT color, const void
     color[3] = sw_expand_1to8( pixel        & 0x01);
 }
 
-static void sw_pixel_read_color8_R4G4B4A4(uint8_t *SW_RESTRICT color, const void *SW_RESTRICT pixels, uint32_t offset)
+static SW_INLINE void sw_pixel_read_color8_R4G4B4A4(uint8_t *SW_RESTRICT color, const void *SW_RESTRICT pixels, uint32_t offset)
 {
     uint16_t pixel = ((const uint16_t *)pixels)[offset];
     color[0] = sw_expand_4to8((pixel >> 12) & 0x0F);
@@ -1773,7 +1914,7 @@ static void sw_pixel_read_color8_R4G4B4A4(uint8_t *SW_RESTRICT color, const void
     color[3] = sw_expand_4to8( pixel        & 0x0F);
 }
 
-static void sw_pixel_read_color8_R8G8B8A8(uint8_t *SW_RESTRICT color, const void *SW_RESTRICT pixels, uint32_t offset)
+static SW_INLINE void sw_pixel_read_color8_R8G8B8A8(uint8_t *SW_RESTRICT color, const void *SW_RESTRICT pixels, uint32_t offset)
 {
     const uint8_t *src = &((const uint8_t *)pixels)[offset*4];
     color[0] = src[0];
@@ -1782,7 +1923,7 @@ static void sw_pixel_read_color8_R8G8B8A8(uint8_t *SW_RESTRICT color, const void
     color[3] = src[3];
 }
 
-static void sw_pixel_read_color8_R32(uint8_t *SW_RESTRICT color, const void *SW_RESTRICT pixels, uint32_t offset)
+static SW_INLINE void sw_pixel_read_color8_R32(uint8_t *SW_RESTRICT color, const void *SW_RESTRICT pixels, uint32_t offset)
 {
     uint8_t gray = (uint8_t)(((const float *)pixels)[offset]*255.0f);
     color[0] = gray;
@@ -1791,7 +1932,7 @@ static void sw_pixel_read_color8_R32(uint8_t *SW_RESTRICT color, const void *SW_
     color[3] = 255;
 }
 
-static void sw_pixel_read_color8_R32G32B32(uint8_t *SW_RESTRICT color, const void *SW_RESTRICT pixels, uint32_t offset)
+static SW_INLINE void sw_pixel_read_color8_R32G32B32(uint8_t *SW_RESTRICT color, const void *SW_RESTRICT pixels, uint32_t offset)
 {
     const float *src = &((const float *)pixels)[offset*3];
     color[0] = (uint8_t)(src[0]*255.0f);
@@ -1800,7 +1941,7 @@ static void sw_pixel_read_color8_R32G32B32(uint8_t *SW_RESTRICT color, const voi
     color[3] = 255;
 }
 
-static void sw_pixel_read_color8_R32G32B32A32(uint8_t *SW_RESTRICT color, const void *SW_RESTRICT pixels, uint32_t offset)
+static SW_INLINE void sw_pixel_read_color8_R32G32B32A32(uint8_t *SW_RESTRICT color, const void *SW_RESTRICT pixels, uint32_t offset)
 {
     const float *src = &((const float *)pixels)[offset*4];
     color[0] = (uint8_t)(src[0]*255.0f);
@@ -1809,7 +1950,7 @@ static void sw_pixel_read_color8_R32G32B32A32(uint8_t *SW_RESTRICT color, const 
     color[3] = (uint8_t)(src[3]*255.0f);
 }
 
-static void sw_pixel_read_color8_R16(uint8_t *SW_RESTRICT color, const void *SW_RESTRICT pixels, uint32_t offset)
+static SW_INLINE void sw_pixel_read_color8_R16(uint8_t *SW_RESTRICT color, const void *SW_RESTRICT pixels, uint32_t offset)
 {
     uint8_t gray = (uint8_t)(sw_half_to_float(((const uint16_t *)pixels)[offset])*255.0f);
     color[0] = gray;
@@ -1818,7 +1959,7 @@ static void sw_pixel_read_color8_R16(uint8_t *SW_RESTRICT color, const void *SW_
     color[3] = 255;
 }
 
-static void sw_pixel_read_color8_R16G16B16(uint8_t *SW_RESTRICT color, const void *SW_RESTRICT pixels, uint32_t offset)
+static SW_INLINE void sw_pixel_read_color8_R16G16B16(uint8_t *SW_RESTRICT color, const void *SW_RESTRICT pixels, uint32_t offset)
 {
     const uint16_t *src = &((const uint16_t *)pixels)[offset*3];
     color[0] = (uint8_t)(sw_half_to_float(src[0])*255.0f);
@@ -1827,7 +1968,7 @@ static void sw_pixel_read_color8_R16G16B16(uint8_t *SW_RESTRICT color, const voi
     color[3] = 255;
 }
 
-static void sw_pixel_read_color8_R16G16B16A16(uint8_t *SW_RESTRICT color, const void *SW_RESTRICT pixels, uint32_t offset)
+static SW_INLINE void sw_pixel_read_color8_R16G16B16A16(uint8_t *SW_RESTRICT color, const void *SW_RESTRICT pixels, uint32_t offset)
 {
     const uint16_t *src = &((const uint16_t *)pixels)[offset*4];
     color[0] = (uint8_t)(sw_half_to_float(src[0])*255.0f);
@@ -1866,19 +2007,19 @@ static sw_pixel_read_color8_f sw_pixel_get_read_color8_func(sw_pixelformat_t for
     return NULL;
 }
 
-static void sw_pixel_write_color8_GRAYSCALE(void *SW_RESTRICT pixels, const uint8_t *SW_RESTRICT color, uint32_t offset)
+static SW_INLINE void sw_pixel_write_color8_GRAYSCALE(void *SW_RESTRICT pixels, const uint8_t *SW_RESTRICT color, uint32_t offset)
 {
     ((uint8_t *)pixels)[offset] = sw_luminance8(color);
 }
 
-static void sw_pixel_write_color8_GRAYALPHA(void *SW_RESTRICT pixels, const uint8_t *SW_RESTRICT color, uint32_t offset)
+static SW_INLINE void sw_pixel_write_color8_GRAYALPHA(void *SW_RESTRICT pixels, const uint8_t *SW_RESTRICT color, uint32_t offset)
 {
     uint8_t *dst = &((uint8_t *)pixels)[offset*2];
     dst[0] = sw_luminance8(color);
     dst[1] = color[3];
 }
 
-static void sw_pixel_write_color8_R3G3B2(void *SW_RESTRICT pixels, const uint8_t *SW_RESTRICT color, uint32_t offset)
+static SW_INLINE void sw_pixel_write_color8_R3G3B2(void *SW_RESTRICT pixels, const uint8_t *SW_RESTRICT color, uint32_t offset)
 {
     uint8_t pixel = (sw_compress_8to3(color[0]) << 5)
                   | (sw_compress_8to3(color[1]) << 2)
@@ -1886,7 +2027,7 @@ static void sw_pixel_write_color8_R3G3B2(void *SW_RESTRICT pixels, const uint8_t
     ((uint8_t *)pixels)[offset] = pixel;
 }
 
-static void sw_pixel_write_color8_R5G6B5(void *SW_RESTRICT pixels, const uint8_t *SW_RESTRICT color, uint32_t offset)
+static SW_INLINE void sw_pixel_write_color8_R5G6B5(void *SW_RESTRICT pixels, const uint8_t *SW_RESTRICT color, uint32_t offset)
 {
     uint16_t pixel = (sw_compress_8to5(color[0]) << 11)
                    | (sw_compress_8to6(color[1]) <<  5)
@@ -1894,7 +2035,7 @@ static void sw_pixel_write_color8_R5G6B5(void *SW_RESTRICT pixels, const uint8_t
     ((uint16_t *)pixels)[offset] = pixel;
 }
 
-static void sw_pixel_write_color8_R8G8B8(void *SW_RESTRICT pixels, const uint8_t *SW_RESTRICT color, uint32_t offset)
+static SW_INLINE void sw_pixel_write_color8_R8G8B8(void *SW_RESTRICT pixels, const uint8_t *SW_RESTRICT color, uint32_t offset)
 {
     uint8_t *dst = &((uint8_t *)pixels)[offset*3];
     dst[0] = color[0];
@@ -1902,7 +2043,7 @@ static void sw_pixel_write_color8_R8G8B8(void *SW_RESTRICT pixels, const uint8_t
     dst[2] = color[2];
 }
 
-static void sw_pixel_write_color8_R5G5B5A1(void *SW_RESTRICT pixels, const uint8_t *SW_RESTRICT color, uint32_t offset)
+static SW_INLINE void sw_pixel_write_color8_R5G5B5A1(void *SW_RESTRICT pixels, const uint8_t *SW_RESTRICT color, uint32_t offset)
 {
     uint16_t pixel = (sw_compress_8to5(color[0]) << 11)
                    | (sw_compress_8to5(color[1]) <<  6)
@@ -1911,7 +2052,7 @@ static void sw_pixel_write_color8_R5G5B5A1(void *SW_RESTRICT pixels, const uint8
     ((uint16_t *)pixels)[offset] = pixel;
 }
 
-static void sw_pixel_write_color8_R4G4B4A4(void *SW_RESTRICT pixels, const uint8_t *SW_RESTRICT color, uint32_t offset)
+static SW_INLINE void sw_pixel_write_color8_R4G4B4A4(void *SW_RESTRICT pixels, const uint8_t *SW_RESTRICT color, uint32_t offset)
 {
     uint16_t pixel = (sw_compress_8to4(color[0]) << 12)
                    | (sw_compress_8to4(color[1]) <<  8)
@@ -1920,7 +2061,7 @@ static void sw_pixel_write_color8_R4G4B4A4(void *SW_RESTRICT pixels, const uint8
     ((uint16_t *)pixels)[offset] = pixel;
 }
 
-static void sw_pixel_write_color8_R8G8B8A8(void *SW_RESTRICT pixels, const uint8_t *SW_RESTRICT color, uint32_t offset)
+static SW_INLINE void sw_pixel_write_color8_R8G8B8A8(void *SW_RESTRICT pixels, const uint8_t *SW_RESTRICT color, uint32_t offset)
 {
     uint8_t *dst = &((uint8_t *)pixels)[offset*4];
     dst[0] = color[0];
@@ -1929,12 +2070,12 @@ static void sw_pixel_write_color8_R8G8B8A8(void *SW_RESTRICT pixels, const uint8
     dst[3] = color[3];
 }
 
-static void sw_pixel_write_color8_R32(void *SW_RESTRICT pixels, const uint8_t *SW_RESTRICT color, uint32_t offset)
+static SW_INLINE void sw_pixel_write_color8_R32(void *SW_RESTRICT pixels, const uint8_t *SW_RESTRICT color, uint32_t offset)
 {
     ((float *)pixels)[offset] = sw_luminance8(color)*SW_INV_255;
 }
 
-static void sw_pixel_write_color8_R32G32B32(void *SW_RESTRICT pixels, const uint8_t *SW_RESTRICT color, uint32_t offset)
+static SW_INLINE void sw_pixel_write_color8_R32G32B32(void *SW_RESTRICT pixels, const uint8_t *SW_RESTRICT color, uint32_t offset)
 {
     float *dst = &((float *)pixels)[offset*3];
     dst[0] = color[0]*SW_INV_255;
@@ -1942,7 +2083,7 @@ static void sw_pixel_write_color8_R32G32B32(void *SW_RESTRICT pixels, const uint
     dst[2] = color[2]*SW_INV_255;
 }
 
-static void sw_pixel_write_color8_R32G32B32A32(void *SW_RESTRICT pixels, const uint8_t *SW_RESTRICT color, uint32_t offset)
+static SW_INLINE void sw_pixel_write_color8_R32G32B32A32(void *SW_RESTRICT pixels, const uint8_t *SW_RESTRICT color, uint32_t offset)
 {
     float *dst = &((float *)pixels)[offset*4];
     dst[0] = color[0]*SW_INV_255;
@@ -1951,12 +2092,12 @@ static void sw_pixel_write_color8_R32G32B32A32(void *SW_RESTRICT pixels, const u
     dst[3] = color[3]*SW_INV_255;
 }
 
-static void sw_pixel_write_color8_R16(void *SW_RESTRICT pixels, const uint8_t *SW_RESTRICT color, uint32_t offset)
+static SW_INLINE void sw_pixel_write_color8_R16(void *SW_RESTRICT pixels, const uint8_t *SW_RESTRICT color, uint32_t offset)
 {
     ((uint16_t *)pixels)[offset] = sw_float_to_half(sw_luminance8(color)*SW_INV_255);
 }
 
-static void sw_pixel_write_color8_R16G16B16(void *SW_RESTRICT pixels, const uint8_t *SW_RESTRICT color, uint32_t offset)
+static SW_INLINE void sw_pixel_write_color8_R16G16B16(void *SW_RESTRICT pixels, const uint8_t *SW_RESTRICT color, uint32_t offset)
 {
     uint16_t *dst = &((uint16_t *)pixels)[offset*3];
     dst[0] = sw_float_to_half(color[0]*SW_INV_255);
@@ -1964,7 +2105,7 @@ static void sw_pixel_write_color8_R16G16B16(void *SW_RESTRICT pixels, const uint
     dst[2] = sw_float_to_half(color[2]*SW_INV_255);
 }
 
-static void sw_pixel_write_color8_R16G16B16A16(void *SW_RESTRICT pixels, const uint8_t *SW_RESTRICT color, uint32_t offset)
+static SW_INLINE void sw_pixel_write_color8_R16G16B16A16(void *SW_RESTRICT pixels, const uint8_t *SW_RESTRICT color, uint32_t offset)
 {
     uint16_t *dst = &((uint16_t *)pixels)[offset*4];
     dst[0] = sw_float_to_half(color[0]*SW_INV_255);
@@ -2003,7 +2144,7 @@ static sw_pixel_write_color8_f sw_pixel_get_write_color8_func(sw_pixelformat_t f
     return NULL;
 }
 
-static void sw_pixel_read_color_GRAYSCALE(float *SW_RESTRICT color, const void *SW_RESTRICT pixels, uint32_t offset)
+static SW_INLINE void sw_pixel_read_color_GRAYSCALE(float *SW_RESTRICT color, const void *SW_RESTRICT pixels, uint32_t offset)
 {
     float gray = ((const uint8_t *)pixels)[offset]*SW_INV_255;
     color[0] = gray;
@@ -2012,7 +2153,7 @@ static void sw_pixel_read_color_GRAYSCALE(float *SW_RESTRICT color, const void *
     color[3] = 1.0f;
 }
 
-static void sw_pixel_read_color_GRAYALPHA(float *SW_RESTRICT color, const void *SW_RESTRICT pixels, uint32_t offset)
+static SW_INLINE void sw_pixel_read_color_GRAYALPHA(float *SW_RESTRICT color, const void *SW_RESTRICT pixels, uint32_t offset)
 {
     const uint8_t *src = &((const uint8_t *)pixels)[offset*2];
     float gray = src[0]*SW_INV_255;
@@ -2022,47 +2163,47 @@ static void sw_pixel_read_color_GRAYALPHA(float *SW_RESTRICT color, const void *
     color[3] = src[1]*SW_INV_255;
 }
 
-static void sw_pixel_read_color_R3G3B2(float *SW_RESTRICT color, const void *SW_RESTRICT pixels, uint32_t offset)
+static SW_INLINE void sw_pixel_read_color_R3G3B2(float *SW_RESTRICT color, const void *SW_RESTRICT pixels, uint32_t offset)
 {
     uint8_t unpack[4];
     sw_pixel_read_color8_R3G3B2(unpack, pixels, offset);
     sw_color8_to_color(color, unpack);
 }
 
-static void sw_pixel_read_color_R5G6B5(float *SW_RESTRICT color, const void *SW_RESTRICT pixels, uint32_t offset)
+static SW_INLINE void sw_pixel_read_color_R5G6B5(float *SW_RESTRICT color, const void *SW_RESTRICT pixels, uint32_t offset)
 {
     uint8_t unpack[4];
     sw_pixel_read_color8_R5G6B5(unpack, pixels, offset);
     sw_color8_to_color(color, unpack);
 }
 
-static void sw_pixel_read_color_R8G8B8(float *SW_RESTRICT color, const void *SW_RESTRICT pixels, uint32_t offset)
+static SW_INLINE void sw_pixel_read_color_R8G8B8(float *SW_RESTRICT color, const void *SW_RESTRICT pixels, uint32_t offset)
 {
     uint8_t unpack[4];
     sw_pixel_read_color8_R8G8B8(unpack, pixels, offset);
     sw_color8_to_color(color, unpack);
 }
 
-static void sw_pixel_read_color_R5G5B5A1(float *SW_RESTRICT color, const void *SW_RESTRICT pixels, uint32_t offset)
+static SW_INLINE void sw_pixel_read_color_R5G5B5A1(float *SW_RESTRICT color, const void *SW_RESTRICT pixels, uint32_t offset)
 {
     uint8_t unpack[4];
     sw_pixel_read_color8_R5G5B5A1(unpack, pixels, offset);
     sw_color8_to_color(color, unpack);
 }
 
-static void sw_pixel_read_color_R4G4B4A4(float *SW_RESTRICT color, const void *SW_RESTRICT pixels, uint32_t offset)
+static SW_INLINE void sw_pixel_read_color_R4G4B4A4(float *SW_RESTRICT color, const void *SW_RESTRICT pixels, uint32_t offset)
 {
     uint8_t unpack[4];
     sw_pixel_read_color8_R4G4B4A4(unpack, pixels, offset);
     sw_color8_to_color(color, unpack);
 }
 
-static void sw_pixel_read_color_R8G8B8A8(float *SW_RESTRICT color, const void *SW_RESTRICT pixels, uint32_t offset)
+static SW_INLINE void sw_pixel_read_color_R8G8B8A8(float *SW_RESTRICT color, const void *SW_RESTRICT pixels, uint32_t offset)
 {
     sw_color8_to_color(color, &((const uint8_t *)pixels)[offset*4]);
 }
 
-static void sw_pixel_read_color_R32(float *SW_RESTRICT color, const void *SW_RESTRICT pixels, uint32_t offset)
+static SW_INLINE void sw_pixel_read_color_R32(float *SW_RESTRICT color, const void *SW_RESTRICT pixels, uint32_t offset)
 {
     float val = ((const float *)pixels)[offset];
     color[0] = val;
@@ -2071,7 +2212,7 @@ static void sw_pixel_read_color_R32(float *SW_RESTRICT color, const void *SW_RES
     color[3] = 1.0f;
 }
 
-static void sw_pixel_read_color_R32G32B32(float *SW_RESTRICT color, const void *SW_RESTRICT pixels, uint32_t offset)
+static SW_INLINE void sw_pixel_read_color_R32G32B32(float *SW_RESTRICT color, const void *SW_RESTRICT pixels, uint32_t offset)
 {
     const float *src = &((const float *)pixels)[offset*3];
     color[0] = src[0];
@@ -2080,7 +2221,7 @@ static void sw_pixel_read_color_R32G32B32(float *SW_RESTRICT color, const void *
     color[3] = 1.0f;
 }
 
-static void sw_pixel_read_color_R32G32B32A32(float *SW_RESTRICT color, const void *SW_RESTRICT pixels, uint32_t offset)
+static SW_INLINE void sw_pixel_read_color_R32G32B32A32(float *SW_RESTRICT color, const void *SW_RESTRICT pixels, uint32_t offset)
 {
     const float *src = &((const float *)pixels)[offset*4];
     color[0] = src[0];
@@ -2089,7 +2230,7 @@ static void sw_pixel_read_color_R32G32B32A32(float *SW_RESTRICT color, const voi
     color[3] = src[3];
 }
 
-static void sw_pixel_read_color_R16(float *SW_RESTRICT color, const void *SW_RESTRICT pixels, uint32_t offset)
+static SW_INLINE void sw_pixel_read_color_R16(float *SW_RESTRICT color, const void *SW_RESTRICT pixels, uint32_t offset)
 {
     float val = sw_half_to_float(((const uint16_t *)pixels)[offset]);
     color[0] = val;
@@ -2098,7 +2239,7 @@ static void sw_pixel_read_color_R16(float *SW_RESTRICT color, const void *SW_RES
     color[3] = 1.0f;
 }
 
-static void sw_pixel_read_color_R16G16B16(float *SW_RESTRICT color, const void *SW_RESTRICT pixels, uint32_t offset)
+static SW_INLINE void sw_pixel_read_color_R16G16B16(float *SW_RESTRICT color, const void *SW_RESTRICT pixels, uint32_t offset)
 {
     const uint16_t *src = &((const uint16_t *)pixels)[offset*3];
     color[0] = sw_half_to_float(src[0]);
@@ -2107,7 +2248,7 @@ static void sw_pixel_read_color_R16G16B16(float *SW_RESTRICT color, const void *
     color[3] = 1.0f;
 }
 
-static void sw_pixel_read_color_R16G16B16A16(float *SW_RESTRICT color, const void *SW_RESTRICT pixels, uint32_t offset)
+static SW_INLINE void sw_pixel_read_color_R16G16B16A16(float *SW_RESTRICT color, const void *SW_RESTRICT pixels, uint32_t offset)
 {
     const uint16_t *src = &((const uint16_t *)pixels)[offset*4];
     color[0] = sw_half_to_float(src[0]);
@@ -2146,64 +2287,64 @@ static sw_pixel_read_color_f sw_pixel_get_read_color_func(sw_pixelformat_t forma
     return NULL;
 }
 
-static void sw_pixel_write_color_GRAYSCALE(void *SW_RESTRICT pixels, const float *SW_RESTRICT color, uint32_t offset)
+static SW_INLINE void sw_pixel_write_color_GRAYSCALE(void *SW_RESTRICT pixels, const float *SW_RESTRICT color, uint32_t offset)
 {
     ((uint8_t *)pixels)[offset] = (uint8_t)(sw_luminance(color)*255.0f);
 }
 
-static void sw_pixel_write_color_GRAYALPHA(void *SW_RESTRICT pixels, const float *SW_RESTRICT color, uint32_t offset)
+static SW_INLINE void sw_pixel_write_color_GRAYALPHA(void *SW_RESTRICT pixels, const float *SW_RESTRICT color, uint32_t offset)
 {
     uint8_t *dst = &((uint8_t *)pixels)[offset*2];
     dst[0] = (uint8_t)(sw_luminance(color)*255.0f);
     dst[1] = (uint8_t)(color[3]*255.0f);
 }
 
-static void sw_pixel_write_color_R3G3B2(void *SW_RESTRICT pixels, const float *SW_RESTRICT color, uint32_t offset)
+static SW_INLINE void sw_pixel_write_color_R3G3B2(void *SW_RESTRICT pixels, const float *SW_RESTRICT color, uint32_t offset)
 {
     uint8_t color8[4];
     sw_color_to_color8(color8, color);
     sw_pixel_write_color8_R3G3B2(pixels, color8, offset);
 }
 
-static void sw_pixel_write_color_R5G6B5(void *SW_RESTRICT pixels, const float *SW_RESTRICT color, uint32_t offset)
+static SW_INLINE void sw_pixel_write_color_R5G6B5(void *SW_RESTRICT pixels, const float *SW_RESTRICT color, uint32_t offset)
 {
     uint8_t color8[4];
     sw_color_to_color8(color8, color);
     sw_pixel_write_color8_R5G6B5(pixels, color8, offset);
 }
 
-static void sw_pixel_write_color_R8G8B8(void *SW_RESTRICT pixels, const float *SW_RESTRICT color, uint32_t offset)
+static SW_INLINE void sw_pixel_write_color_R8G8B8(void *SW_RESTRICT pixels, const float *SW_RESTRICT color, uint32_t offset)
 {
     uint8_t color8[4];
     sw_color_to_color8(color8, color);
     sw_pixel_write_color8_R8G8B8(pixels, color8, offset);
 }
 
-static void sw_pixel_write_color_R5G5B5A1(void *SW_RESTRICT pixels, const float *SW_RESTRICT color, uint32_t offset)
+static SW_INLINE void sw_pixel_write_color_R5G5B5A1(void *SW_RESTRICT pixels, const float *SW_RESTRICT color, uint32_t offset)
 {
     uint8_t color8[4];
     sw_color_to_color8(color8, color);
     sw_pixel_write_color8_R5G5B5A1(pixels, color8, offset);
 }
 
-static void sw_pixel_write_color_R4G4B4A4(void *SW_RESTRICT pixels, const float *SW_RESTRICT color, uint32_t offset)
+static SW_INLINE void sw_pixel_write_color_R4G4B4A4(void *SW_RESTRICT pixels, const float *SW_RESTRICT color, uint32_t offset)
 {
     uint8_t color8[4];
     sw_color_to_color8(color8, color);
     sw_pixel_write_color8_R4G4B4A4(pixels, color8, offset);
 }
 
-static void sw_pixel_write_color_R8G8B8A8(void *SW_RESTRICT pixels, const float *SW_RESTRICT color, uint32_t offset)
+static SW_INLINE void sw_pixel_write_color_R8G8B8A8(void *SW_RESTRICT pixels, const float *SW_RESTRICT color, uint32_t offset)
 {
     sw_color_to_color8(&((uint8_t *)pixels)[offset*4], color);
 }
 
-static void sw_pixel_write_color_R32(void *SW_RESTRICT pixels, const float *SW_RESTRICT color, uint32_t offset)
+static SW_INLINE void sw_pixel_write_color_R32(void *SW_RESTRICT pixels, const float *SW_RESTRICT color, uint32_t offset)
 {
     ((float *)pixels)[offset] = sw_luminance(color);
 }
 
-static void sw_pixel_write_color_R32G32B32(void *SW_RESTRICT pixels, const float *SW_RESTRICT color, uint32_t offset)
+static SW_INLINE void sw_pixel_write_color_R32G32B32(void *SW_RESTRICT pixels, const float *SW_RESTRICT color, uint32_t offset)
 {
     float *dst = &((float *)pixels)[offset*3];
     dst[0] = color[0];
@@ -2211,7 +2352,7 @@ static void sw_pixel_write_color_R32G32B32(void *SW_RESTRICT pixels, const float
     dst[2] = color[2];
 }
 
-static void sw_pixel_write_color_R32G32B32A32(void *SW_RESTRICT pixels, const float *SW_RESTRICT color, uint32_t offset)
+static SW_INLINE void sw_pixel_write_color_R32G32B32A32(void *SW_RESTRICT pixels, const float *SW_RESTRICT color, uint32_t offset)
 {
     float *dst = &((float *)pixels)[offset*4];
     dst[0] = color[0];
@@ -2220,12 +2361,12 @@ static void sw_pixel_write_color_R32G32B32A32(void *SW_RESTRICT pixels, const fl
     dst[3] = color[3];
 }
 
-static void sw_pixel_write_color_R16(void *SW_RESTRICT pixels, const float *SW_RESTRICT color, uint32_t offset)
+static SW_INLINE void sw_pixel_write_color_R16(void *SW_RESTRICT pixels, const float *SW_RESTRICT color, uint32_t offset)
 {
     ((uint16_t *)pixels)[offset] = sw_float_to_half(sw_luminance(color));
 }
 
-static void sw_pixel_write_color_R16G16B16(void *SW_RESTRICT pixels, const float *SW_RESTRICT color, uint32_t offset)
+static SW_INLINE void sw_pixel_write_color_R16G16B16(void *SW_RESTRICT pixels, const float *SW_RESTRICT color, uint32_t offset)
 {
     uint16_t *dst = &((uint16_t *)pixels)[offset*3];
     dst[0] = sw_float_to_half(color[0]);
@@ -2233,7 +2374,7 @@ static void sw_pixel_write_color_R16G16B16(void *SW_RESTRICT pixels, const float
     dst[2] = sw_float_to_half(color[2]);
 }
 
-static void sw_pixel_write_color_R16G16B16A16(void *SW_RESTRICT pixels, const float *SW_RESTRICT color, uint32_t offset)
+static SW_INLINE void sw_pixel_write_color_R16G16B16A16(void *SW_RESTRICT pixels, const float *SW_RESTRICT color, uint32_t offset)
 {
     uint16_t *dst = &((uint16_t *)pixels)[offset*4];
     dst[0] = sw_float_to_half(color[0]);
@@ -2272,32 +2413,32 @@ static sw_pixel_write_color_f sw_pixel_get_write_color_func(sw_pixelformat_t for
     return NULL;
 }
 
-static float sw_pixel_read_depth_D8(const void *pixels, uint32_t offset)
+static SW_INLINE float sw_pixel_read_depth_D8(const void *pixels, uint32_t offset)
 {
     return (float)((uint8_t *)pixels)[offset]*SW_INV_255;
 }
 
-static float sw_pixel_read_depth_D16(const void *pixels, uint32_t offset)
+static SW_INLINE float sw_pixel_read_depth_D16(const void *pixels, uint32_t offset)
 {
     return (float)((uint16_t *)pixels)[offset]/UINT16_MAX;
 }
 
-static float sw_pixel_read_depth_D32(const void *pixels, uint32_t offset)
+static SW_INLINE float sw_pixel_read_depth_D32(const void *pixels, uint32_t offset)
 {
     return ((float *)pixels)[offset];
 }
 
-static void sw_pixel_write_depth_D8(void *pixels, float depth, uint32_t offset)
+static SW_INLINE void sw_pixel_write_depth_D8(void *pixels, float depth, uint32_t offset)
 {
     ((uint8_t *)pixels)[offset] = (uint8_t)(depth*UINT8_MAX);
 }
 
-static void sw_pixel_write_depth_D16(void *pixels, float depth, uint32_t offset)
+static SW_INLINE void sw_pixel_write_depth_D16(void *pixels, float depth, uint32_t offset)
 {
     ((uint16_t *)pixels)[offset] = (uint16_t)(depth*UINT16_MAX);
 }
 
-static void sw_pixel_write_depth_D32(void *pixels, float depth, uint32_t offset)
+static SW_INLINE void sw_pixel_write_depth_D32(void *pixels, float depth, uint32_t offset)
 {
     ((float *)pixels)[offset] = depth;
 }
@@ -2343,7 +2484,7 @@ static bool sw_texture_alloc(sw_texture_t *texture, const void *data, int w, int
 
     if (data && !isDepth)
     {
-        for (int i = 0; i < newSize; i++) dst[i] = src[i];
+        if (newSize > 0) SW_MEMCPY(dst, src, (size_t)newSize);
 
         if (pixelAlpha != SW_PIXEL_ALPHA_NONE)
         {
@@ -2355,9 +2496,9 @@ static bool sw_texture_alloc(sw_texture_t *texture, const void *data, int w, int
             }
         }
     }
-    else
+    else if (newSize > 0)
     {
-        for (int i = 0; i < newSize; i++) dst[i] = 0;
+        SW_MEMSET(dst, 0, (size_t)newSize);
     }
 
     texture->readColor8 = readColor8;
@@ -2379,82 +2520,218 @@ static void sw_texture_free(sw_texture_t *texture)
     SW_FREE(texture->pixels);
 }
 
-static void sw_texture_sample_nearest(float *SW_RESTRICT color, const sw_texture_t *SW_RESTRICT tex, float u, float v)
+static SW_INLINE void sw_texture_nearest_coords(const sw_texture_t *SW_RESTRICT tex, float u, float v, int *x, int *y)
 {
-    int x, y;
-
 #if RLSW_SUPPORT_NPOT_TEXTURE
-    if (tex->sWrap == SW_REPEAT) x = (int)(sw_fract(u)*tex->width);
-    else x = sw_clamp_int((int)(sw_saturate(u)*tex->width), 0, tex->wMinus1);
-
-    if (tex->tWrap == SW_REPEAT) y = (int)(sw_fract(v)*tex->height);
-    else y = sw_clamp_int((int)(sw_saturate(v)*tex->height), 0, tex->hMinus1);
-#else
-    if (tex->sWrap == SW_REPEAT) x = (int)(u*tex->width) & tex->wMinus1;
-    else x = sw_clamp_int((int)(sw_saturate(u)*tex->width), 0, tex->wMinus1);
-
-    if (tex->tWrap == SW_REPEAT) y = (int)(v*tex->height) & tex->hMinus1;
-    else y = sw_clamp_int((int)(sw_saturate(v)*tex->height), 0, tex->hMinus1);
-#endif
-
-    tex->readColor(color, tex->pixels, y*tex->width + x);
-}
-
-static void sw_texture_sample_linear(float *SW_RESTRICT color, const sw_texture_t *SW_RESTRICT tex, float u, float v)
-{
-    float xf = (u*tex->width) - 0.5f;
-    float yf = (v*tex->height) - 0.5f;
-
-    float fx = sw_fract(xf);
-    float fy = sw_fract(yf);
-
-    int x0 = (int)xf;
-    int y0 = (int)yf;
-
-    int x1 = x0 + 1;
-    int y1 = y0 + 1;
-
     if (tex->sWrap == SW_REPEAT)
     {
-    #if RLSW_SUPPORT_NPOT_TEXTURE
-        x0 %= tex->width;
-        if (x0 < 0) x0 += tex->width; // The modulo result may be negative. If that's the case, shift x0 back to the range [0, width)
-        x1 = x0 + 1;
-        if (x1 == tex->width) x1 = 0; // If x1 goes past the right column, wrap back to 0
-    #else
-        x0 = x0 & tex->wMinus1;
-        x1 = x1 & tex->wMinus1;
-    #endif
+        int xi = (int)(sw_fract(u)*tex->width);
+        *x = (xi >= tex->width)? tex->wMinus1 : xi;
     }
     else
     {
-        x0 = sw_clamp_int(x0, 0, tex->wMinus1);
-        x1 = sw_clamp_int(x1, 0, tex->wMinus1);
+        int xi = (int)(sw_saturate(u)*tex->width);
+        *x = (xi >= tex->width)? tex->wMinus1 : xi;
     }
 
     if (tex->tWrap == SW_REPEAT)
     {
-    #if RLSW_SUPPORT_NPOT_TEXTURE
-        y0 %= tex->height;
-        if (y0 < 0) y0 += tex->height; // The modulo result may be negative. If that's the case, shift y0 back to the range [0, height)
-        y1 = y0 + 1;
-        if (y1 == tex->height) y1 = 0; // If y1 goes past the bottom row, wrap back to 0
-    #else
-        y0 = y0 & tex->hMinus1;
-        y1 = y1 & tex->hMinus1;
-    #endif
+        int yi = (int)(sw_fract(v)*tex->height);
+        *y = (yi >= tex->height)? tex->hMinus1 : yi;
     }
     else
     {
-        y0 = sw_clamp_int(y0, 0, tex->hMinus1);
-        y1 = sw_clamp_int(y1, 0, tex->hMinus1);
+        int yi = (int)(sw_saturate(v)*tex->height);
+        *y = (yi >= tex->height)? tex->hMinus1 : yi;
+    }
+#else
+    if (tex->sWrap == SW_REPEAT)
+    {
+        float sx = u*tex->width;
+        int xi = 0;
+        if ((sx > -8388608.0f) && (sx < 8388608.0f))
+        {
+            xi = (int)sx;
+            if ((float)xi > sx) xi--;
+        }
+        else if ((u > -8388608.0f) && (u < 8388608.0f))
+        {
+            xi = (int)(sw_fract(u)*tex->width);
+        }
+        *x = xi & tex->wMinus1;
+    }
+    else
+    {
+        int xi = (int)(sw_saturate(u)*tex->width);
+        *x = (xi >= tex->width)? tex->wMinus1 : xi;
     }
 
-    float c00[4], c10[4], c01[4], c11[4];
-    tex->readColor(c00, tex->pixels, y0*tex->width + x0);
-    tex->readColor(c10, tex->pixels, y0*tex->width + x1);
-    tex->readColor(c01, tex->pixels, y1*tex->width + x0);
-    tex->readColor(c11, tex->pixels, y1*tex->width + x1);
+    if (tex->tWrap == SW_REPEAT)
+    {
+        float sy = v*tex->height;
+        int yi = 0;
+        if ((sy > -8388608.0f) && (sy < 8388608.0f))
+        {
+            yi = (int)sy;
+            if ((float)yi > sy) yi--;
+        }
+        else if ((v > -8388608.0f) && (v < 8388608.0f))
+        {
+            yi = (int)(sw_fract(v)*tex->height);
+        }
+        *y = yi & tex->hMinus1;
+    }
+    else
+    {
+        int yi = (int)(sw_saturate(v)*tex->height);
+        *y = (yi >= tex->height)? tex->hMinus1 : yi;
+    }
+#endif
+}
+
+static void sw_texture_sample_nearest(float *SW_RESTRICT color, const sw_texture_t *SW_RESTRICT tex, float u, float v)
+{
+    int x = 0;
+    int y = 0;
+    sw_texture_nearest_coords(tex, u, v, &x, &y);
+    tex->readColor(color, tex->pixels, (uint32_t)(y*tex->width + x));
+}
+
+// Per-format nearest samplers resolve the texel reader once per primitive
+// instead of making an indirect call per pixel; float formats fall back above
+#define SW_DEFINE_NEAREST_SAMPLER(NAME, READ)                                                                                 \
+static void sw_texture_sample_nearest_##NAME(float *SW_RESTRICT color, const sw_texture_t *SW_RESTRICT tex, float u, float v) \
+{                                                                                                                             \
+    int x = 0;                                                                                                                \
+    int y = 0;                                                                                                                \
+    sw_texture_nearest_coords(tex, u, v, &x, &y);                                                                             \
+    READ(color, tex->pixels, (uint32_t)(y*tex->width + x));                                                                   \
+}
+
+SW_DEFINE_NEAREST_SAMPLER(GRAYSCALE, sw_pixel_read_color_GRAYSCALE)
+SW_DEFINE_NEAREST_SAMPLER(GRAYALPHA, sw_pixel_read_color_GRAYALPHA)
+SW_DEFINE_NEAREST_SAMPLER(R3G3B2, sw_pixel_read_color_R3G3B2)
+SW_DEFINE_NEAREST_SAMPLER(R5G6B5, sw_pixel_read_color_R5G6B5)
+SW_DEFINE_NEAREST_SAMPLER(R8G8B8, sw_pixel_read_color_R8G8B8)
+SW_DEFINE_NEAREST_SAMPLER(R5G5B5A1, sw_pixel_read_color_R5G5B5A1)
+SW_DEFINE_NEAREST_SAMPLER(R4G4B4A4, sw_pixel_read_color_R4G4B4A4)
+SW_DEFINE_NEAREST_SAMPLER(R8G8B8A8, sw_pixel_read_color_R8G8B8A8)
+
+#undef SW_DEFINE_NEAREST_SAMPLER
+
+static sw_texture_sampler_f sw_texture_get_nearest_sampler(sw_pixelformat_t format)
+{
+    switch (format)
+    {
+        case SW_PIXELFORMAT_COLOR_GRAYSCALE:    return sw_texture_sample_nearest_GRAYSCALE;
+        case SW_PIXELFORMAT_COLOR_GRAYALPHA:    return sw_texture_sample_nearest_GRAYALPHA;
+        case SW_PIXELFORMAT_COLOR_R3G3B2:       return sw_texture_sample_nearest_R3G3B2;
+        case SW_PIXELFORMAT_COLOR_R5G6B5:       return sw_texture_sample_nearest_R5G6B5;
+        case SW_PIXELFORMAT_COLOR_R8G8B8:       return sw_texture_sample_nearest_R8G8B8;
+        case SW_PIXELFORMAT_COLOR_R5G5B5A1:     return sw_texture_sample_nearest_R5G5B5A1;
+        case SW_PIXELFORMAT_COLOR_R4G4B4A4:     return sw_texture_sample_nearest_R4G4B4A4;
+        case SW_PIXELFORMAT_COLOR_R8G8B8A8:     return sw_texture_sample_nearest_R8G8B8A8;
+        default: break;
+    }
+
+    return sw_texture_sample_nearest;
+}
+
+static void sw_texture_sample_linear(float *SW_RESTRICT color, const sw_texture_t *SW_RESTRICT tex, float u, float v)
+{
+    float fx = 0.0f;
+    float fy = 0.0f;
+    int x0 = 0;
+    int x1 = 0;
+    int y0 = 0;
+    int y1 = 0;
+
+    if (tex->sWrap == SW_REPEAT)
+    {
+        float xf = sw_fract(u)*(float)tex->width - 0.5f;
+        if (xf < 0.0f)
+        {
+            x0 = tex->wMinus1;
+            x1 = 0;
+            fx = xf + 1.0f;
+        }
+        else
+        {
+            x0 = (int)xf;
+            fx = xf - (float)x0;
+            x1 = x0 + 1;
+            if (x1 >= tex->width) x1 = 0;
+        }
+    }
+    else
+    {
+        float xf = u*(float)tex->width - 0.5f;
+        if (!(xf > 0.0f))
+        {
+            x0 = 0;
+            x1 = 0;
+        }
+        else if (xf >= (float)tex->wMinus1)
+        {
+            x0 = tex->wMinus1;
+            x1 = tex->wMinus1;
+        }
+        else
+        {
+            x0 = (int)xf;
+            fx = xf - (float)x0;
+            x1 = x0 + 1;
+        }
+    }
+
+    if (tex->tWrap == SW_REPEAT)
+    {
+        float yf = sw_fract(v)*(float)tex->height - 0.5f;
+        if (yf < 0.0f)
+        {
+            y0 = tex->hMinus1;
+            y1 = 0;
+            fy = yf + 1.0f;
+        }
+        else
+        {
+            y0 = (int)yf;
+            fy = yf - (float)y0;
+            y1 = y0 + 1;
+            if (y1 >= tex->height) y1 = 0;
+        }
+    }
+    else
+    {
+        float yf = v*(float)tex->height - 0.5f;
+        if (!(yf > 0.0f))
+        {
+            y0 = 0;
+            y1 = 0;
+        }
+        else if (yf >= (float)tex->hMinus1)
+        {
+            y0 = tex->hMinus1;
+            y1 = tex->hMinus1;
+        }
+        else
+        {
+            y0 = (int)yf;
+            fy = yf - (float)y0;
+            y1 = y0 + 1;
+        }
+    }
+
+    int row0 = y0*tex->width;
+    int row1 = y1*tex->width;
+    float c00[4] = { 0 };
+    float c10[4] = { 0 };
+    float c01[4] = { 0 };
+    float c11[4] = { 0 };
+    tex->readColor(c00, tex->pixels, (uint32_t)(row0 + x0));
+    tex->readColor(c10, tex->pixels, (uint32_t)(row0 + x1));
+    tex->readColor(c01, tex->pixels, (uint32_t)(row1 + x0));
+    tex->readColor(c11, tex->pixels, (uint32_t)(row1 + x1));
 
     for (int i = 0; i < 4; i++)
     {
@@ -2479,7 +2756,77 @@ static sw_texture_sampler_f sw_texture_pick_sampler(const sw_texture_t *tex, con
     float L2 = (dU2 > dV2)? dU2 : dV2;
 
     SWfilter filter = (L2 > 1.0f)? tex->minFilter : tex->magFilter;
-    return (filter == SW_LINEAR)? sw_texture_sample_linear : sw_texture_sample_nearest;
+    return (filter == SW_LINEAR)? sw_texture_sample_linear : sw_texture_get_nearest_sampler(tex->format);
+}
+
+// Detect whether a bounded UV rectangle maps to a single uniform texel color
+// Covers 1x1 textures and small uniform atlas regions (e.g. font white glyph);
+// padding covers interpolation rounding, while the 64-texel/2x-area caps avoid costly scans
+static SW_INLINE bool sw_texture_try_const_color(float *SW_RESTRICT outColor, const sw_texture_t *SW_RESTRICT tex,
+    float uMin, float uMax, float vMin, float vMax, float uPad, float vPad, int pixelArea)
+{
+    if ((tex->width == 1) && (tex->height == 1))
+    {
+        tex->readColor(outColor, tex->pixels, 0);
+        return true;
+    }
+
+    // Reject NaN or inverted bounds before range math
+    if (!(uMin <= uMax) || !(vMin <= vMax)) return false;
+
+    float uLo = uMin - uPad;
+    float uHi = uMax + uPad;
+    float vLo = vMin - vPad;
+    float vHi = vMax + vPad;
+
+    // Varying repeated UVs must stay inside [0, 1) without crossing a wrap seam
+    if ((tex->sWrap == SW_REPEAT) && (uLo != uHi))
+    {
+        if ((uLo < 0.0f) || (uHi >= 1.0f) || ((int)(uHi*(float)tex->width) >= tex->width)) return false;
+    }
+    if ((tex->tWrap == SW_REPEAT) && (vLo != vHi))
+    {
+        if ((vLo < 0.0f) || (vHi >= 1.0f) || ((int)(vHi*(float)tex->height) >= tex->height)) return false;
+    }
+
+    int tx0 = 0;
+    int ty0 = 0;
+    int tx1 = 0;
+    int ty1 = 0;
+    sw_texture_nearest_coords(tex, uLo, vLo, &tx0, &ty0);
+    sw_texture_nearest_coords(tex, uHi, vHi, &tx1, &ty1);
+    if ((tx0 > tx1) || (ty0 > ty1)) return false;
+
+    int boxW = tx1 - tx0 + 1;
+    int boxH = ty1 - ty0 + 1;
+    int boxCount = boxW*boxH;
+    if (boxCount > 64) return false;
+    if ((boxCount > 1) && (pixelArea < boxCount*2)) return false;
+
+    int bpp = SW_PIXELFORMAT_SIZE[tex->format];
+    const uint8_t *pixels = (const uint8_t *)tex->pixels;
+    const uint8_t *base = pixels + (size_t)(ty0*tex->width + tx0)*bpp;
+
+    if (boxCount > 1)
+    {
+        size_t rowStride = (size_t)tex->width*bpp;
+        const uint8_t *row = base;
+
+        for (int py = 0; py < boxH; py++, row += rowStride)
+        {
+            const uint8_t *p = row;
+            for (int px = 0; px < boxW; px++, p += bpp)
+            {
+                for (int b = 0; b < bpp; b++)
+                {
+                    if (p[b] != base[b]) return false;
+                }
+            }
+        }
+    }
+
+    tex->readColor(outColor, tex->pixels, (uint32_t)(ty0*tex->width + tx0));
+    return true;
 }
 
 // Copy texture region as stored, converting format if needed (used by swReadPixels() and swGetTexImage())
@@ -2495,8 +2842,8 @@ static bool sw_texture_read_region(void *dst, int dstPitch, const sw_texture_t *
     {
         int rowBytes = w*srcPixelSize;
 
-        if ((rowBytes == srcPitch) && (rowBytes == dstPitch)) memcpy(d, s, (size_t)rowBytes*h);
-        else for (int iy = 0; iy < h; iy++, s += srcPitch, d += dstPitch) memcpy(d, s, rowBytes);
+        if ((rowBytes == srcPitch) && (rowBytes == dstPitch)) SW_MEMCPY(d, s, (size_t)rowBytes*h);
+        else for (int iy = 0; iy < h; iy++, s += srcPitch, d += dstPitch) SW_MEMCPY(d, s, (size_t)rowBytes);
 
         return true;
     }
@@ -2557,10 +2904,17 @@ static bool sw_default_framebuffer_alloc(sw_default_framebuffer_t *fb, int w, in
     }
 #endif
 
+#if !SW_DEPTH_TYPE_IS_NONE(RLSW_FRAMEBUFFER_DEPTH_TYPE)
     if (!sw_texture_alloc(&fb->depth, NULL, w, h, SW_FRAMEBUFFER_DEPTH_FORMAT))
     {
         return false;
     }
+#else
+    // Leave default framebuffer depth unallocated; sw_immediate_begin() disables
+    // depth testing via sw_is_texture_complete() and swClear() skips clearing it
+    sw_texture_free(&fb->depth);
+    fb->depth = SW_CURLY_INIT(sw_texture_t) { 0 };
+#endif
 
     return true;
 }
@@ -2576,10 +2930,8 @@ static void sw_default_framebuffer_free(sw_default_framebuffer_t *fb)
 
 static void sw_framebuffer_fill_color(sw_texture_t *colorBuffer, const float color[4])
 {
-    // NOTE: MSVC doesn't support VLA, so the largest possible size is allocated: 16 bytes
-    //uint8_t pixel[SW_FRAMEBUFFER_COLOR_SIZE] = { 0 };
-    uint8_t pixel[16] = { 0 };
-    SW_FRAMEBUFFER_COLOR_SET(pixel, color, 0);
+    sw_pixel_buf_t px = { 0 };
+    SW_FRAMEBUFFER_COLOR_SET(px.u8, color, 0);
 
     uint8_t *dst = (uint8_t *)colorBuffer->pixels;
 
@@ -2590,35 +2942,24 @@ static void sw_framebuffer_fill_color(sw_texture_t *colorBuffer, const float col
         int yMin = sw_clamp_int(RLSW.scMin[1], 0, colorBuffer->height - 1);
         int yMax = sw_clamp_int(RLSW.scMax[1], 0, colorBuffer->height - 1);
 
-        int w = xMax - xMin;
-        for (int y = yMin; y <= yMax; y++)
+        int span = xMax - xMin + 1;
+        int rowStep = colorBuffer->width*SW_FRAMEBUFFER_COLOR_SIZE;
+        uint8_t *row = dst + (yMin*colorBuffer->width + xMin)*SW_FRAMEBUFFER_COLOR_SIZE;
+        for (int y = yMin; y <= yMax; y++, row += rowStep)
         {
-            uint8_t *row = dst + (y*colorBuffer->width + xMin)*SW_FRAMEBUFFER_COLOR_SIZE;
-            for (int x = 0; x <= w; x++, row += SW_FRAMEBUFFER_COLOR_SIZE)
-            {
-                for (int b = 0; b < SW_FRAMEBUFFER_COLOR_SIZE; b++) row[b] = pixel[b];
-            }
+            sw_fill_span(row, span, SW_FRAMEBUFFER_COLOR_SIZE, px);
         }
     }
     else
     {
-        int size = colorBuffer->width*colorBuffer->height;
-        for (int i = 0; i < size; i++)
-        {
-            for (int b = 0; b < SW_FRAMEBUFFER_COLOR_SIZE; b++)
-            {
-                dst[i*SW_FRAMEBUFFER_COLOR_SIZE + b] = pixel[b];
-            }
-        }
+        sw_fill_span(dst, colorBuffer->width*colorBuffer->height, SW_FRAMEBUFFER_COLOR_SIZE, px);
     }
 }
 
 static void sw_framebuffer_fill_depth(sw_texture_t *depthBuffer, float depth)
 {
-    // NOTE: MSVC doesn't support VLA, so the largest possible size is allocated: 4 bytes
-    //uint8_t pixel[SW_FRAMEBUFFER_DEPTH_SIZE] = { 0 };
-    uint8_t pixel[4] = { 0 };
-    SW_FRAMEBUFFER_DEPTH_SET(pixel, depth, 0);
+    sw_pixel_buf_t px = { 0 };
+    SW_FRAMEBUFFER_DEPTH_SET(px.u8, depth, 0);
 
     uint8_t *dst = (uint8_t *)depthBuffer->pixels;
 
@@ -2629,26 +2970,17 @@ static void sw_framebuffer_fill_depth(sw_texture_t *depthBuffer, float depth)
         int yMin = sw_clamp_int(RLSW.scMin[1], 0, depthBuffer->height - 1);
         int yMax = sw_clamp_int(RLSW.scMax[1], 0, depthBuffer->height - 1);
 
-        int w = xMax - xMin;
-        for (int y = yMin; y <= yMax; y++)
+        int span = xMax - xMin + 1;
+        int rowStep = depthBuffer->width*SW_FRAMEBUFFER_DEPTH_SIZE;
+        uint8_t *row = dst + (yMin*depthBuffer->width + xMin)*SW_FRAMEBUFFER_DEPTH_SIZE;
+        for (int y = yMin; y <= yMax; y++, row += rowStep)
         {
-            uint8_t *row = dst + (y*depthBuffer->width + xMin)*SW_FRAMEBUFFER_DEPTH_SIZE;
-            for (int x = 0; x <= w; x++, row += SW_FRAMEBUFFER_DEPTH_SIZE)
-            {
-                for (int b = 0; b < SW_FRAMEBUFFER_DEPTH_SIZE; b++) row[b] = pixel[b];
-            }
+            sw_fill_span(row, span, SW_FRAMEBUFFER_DEPTH_SIZE, px);
         }
     }
     else
     {
-        int size = depthBuffer->width*depthBuffer->height;
-        for (int i = 0; i < size; i++)
-        {
-            for (int b = 0; b < SW_FRAMEBUFFER_DEPTH_SIZE; b++)
-            {
-                dst[i*SW_FRAMEBUFFER_DEPTH_SIZE + b] = pixel[b];
-            }
-        }
+        sw_fill_span(dst, depthBuffer->width*depthBuffer->height, SW_FRAMEBUFFER_DEPTH_SIZE, px);
     }
 }
 
@@ -2687,7 +3019,7 @@ static void sw_framebuffer_output_fast(void *dst, const sw_texture_t *buffer)
     for (int y = height - 1; y >= 0; y--)
     {
         const uint8_t *src = (uint8_t *)(buffer->pixels) + y*rowBytes;
-        for (int i = 0; i < rowBytes; i++) d[i] = src[i];
+        SW_MEMCPY(d, src, (size_t)rowBytes);
         d += rowBytes;
     }
 #endif
@@ -2896,18 +3228,68 @@ static uint32_t sw_blend_compute_flags(SWfactor src, SWfactor dst)
     uint32_t flags = 0;
 
     // Blend is a no-op: result = src*1 + dst*0 = src
-    if (src == SW_ONE && dst == SW_ZERO) flags |= SW_BLEND_FLAG_NOOP;
+    if ((src == SW_ONE) && (dst == SW_ZERO)) flags |= SW_BLEND_FLAG_NOOP;
 
     // Factors that depend on the alpha channel
     if (sw_blend_factor_needs_alpha(src) || sw_blend_factor_needs_alpha(dst)) flags |= SW_BLEND_FLAG_NEEDS_ALPHA;
 
+    // Zero-alpha source leaves dst unchanged under SRC_ALPHA with ONE or ONE_MINUS_SRC_ALPHA
+    if ((src == SW_SRC_ALPHA) && ((dst == SW_ONE) || (dst == SW_ONE_MINUS_SRC_ALPHA)))
+    {
+        flags |= SW_BLEND_FLAG_ZERO_ALPHA_NOOP;
+    }
+
+    // Unit-alpha source overwrites dst directly when dst factor is ONE_MINUS_SRC_ALPHA
+    if (((src == SW_SRC_ALPHA) || (src == SW_ONE)) && (dst == SW_ONE_MINUS_SRC_ALPHA))
+    {
+        flags |= SW_BLEND_FLAG_OPAQUE_ALPHA_SRC;
+    }
+
+    // Standard Porter-Duff over mode can execute inline without an indirect call
+    if ((src == SW_SRC_ALPHA) && (dst == SW_ONE_MINUS_SRC_ALPHA))
+    {
+        flags |= SW_BLEND_FLAG_ALPHA_OVER;
+    }
+
     return flags;
+}
+
+static SW_INLINE void sw_write_blended_pixel(uint8_t *cPtr, const float srcColor[4])
+{
+    if ((RLSW.blendFlags & SW_BLEND_FLAG_ZERO_ALPHA_NOOP) && (srcColor[3] == 0.0f)) return;
+
+    if ((RLSW.blendFlags & SW_BLEND_FLAG_OPAQUE_ALPHA_SRC) && (srcColor[3] == 1.0f))
+    {
+        SW_FRAMEBUFFER_COLOR_SET(cPtr, srcColor, 0);
+        return;
+    }
+
+    float dstColor[4] = { 0 };
+    SW_FRAMEBUFFER_COLOR_GET(dstColor, cPtr, 0);
+
+    if (RLSW.blendFlags & SW_BLEND_FLAG_ALPHA_OVER)
+    {
+        float a = srcColor[3];
+        float invA = 1.0f - a;
+        dstColor[0] = a*srcColor[0] + invA*dstColor[0];
+        dstColor[1] = a*srcColor[1] + invA*dstColor[1];
+        dstColor[2] = a*srcColor[2] + invA*dstColor[2];
+        dstColor[3] = a*a + invA*dstColor[3];
+    }
+    else
+    {
+        RLSW.blendFunc(dstColor, srcColor);
+        // Clamp general blend results (e.g. ONE + ONE additive) before integer packing
+        SW_VEC_OP(dstColor[i] = sw_saturate(dstColor[i]), i, 4);
+    }
+
+    SW_FRAMEBUFFER_COLOR_SET(cPtr, dstColor, 0);
 }
 //-------------------------------------------------------------------------------------------
 
 // Projection helper functions
 //-------------------------------------------------------------------------------------------
-static void sw_project_ndc_to_screen(float ndc[4])
+static SW_INLINE void sw_project_ndc_to_screen(float ndc[4])
 {
     ndc[0] = RLSW.vpCenter[0] + ndc[0]*RLSW.vpHalf[0] + 0.5f;
     ndc[1] = RLSW.vpCenter[1] + ndc[1]*RLSW.vpHalf[1] + 0.5f;
@@ -3000,16 +3382,48 @@ static bool sw_polygon_clip(sw_vertex_t polygon[SW_MAX_CLIPPED_POLYGON_VERTICES]
     static sw_vertex_t tmp[SW_MAX_CLIPPED_POLYGON_VERTICES];
 
     int n = *vertexCounter;
+    if (n < 3)
+    {
+        *vertexCounter = 0;
+        return false;
+    }
+
+    bool scissor = ((RLSW.userState & SW_STATE_SCISSOR_TEST) != 0);
+
+    // Fast path: every vertex is inside every active frustum and scissor plane
+    bool allInside = true;
+    for (int i = 0; allInside && (i < n); i++)
+    {
+        const float *h = polygon[i].position;
+        allInside = (h[3] >= SW_CLIP_EPSILON)
+                 && ((h[0] < h[3]) && (-h[0] < h[3]))
+                 && ((h[1] < h[3]) && (-h[1] < h[3]))
+                 && ((h[2] <= h[3]) && (-h[2] <= h[3]));
+
+        if (allInside && scissor)
+        {
+            allInside = (h[0] >= RLSW.scClipMin[0]*h[3])
+                     && (h[0] <= RLSW.scClipMax[0]*h[3])
+                     && (h[1] >= RLSW.scClipMin[1]*h[3])
+                     && (h[1] <= RLSW.scClipMax[1]*h[3]);
+        }
+    }
+    if (allInside) return true;
+
+    sw_vertex_t *src = polygon;
+    sw_vertex_t *dst = tmp;
 
     #define CLIP_AGAINST_PLANE(FUNC_CLIP)                       \
     {                                                           \
-        n = FUNC_CLIP(tmp, polygon, n);                         \
+        n = FUNC_CLIP(dst, src, n);                             \
         if (n < 3)                                              \
         {                                                       \
             *vertexCounter = 0;                                 \
             return false;                                       \
         }                                                       \
-        for (int i = 0; i < n; i++) polygon[i] = tmp[i];        \
+        sw_vertex_t *swap = src;                                \
+        src = dst;                                              \
+        dst = swap;                                             \
     }
 
     CLIP_AGAINST_PLANE(sw_clip_w);
@@ -3020,12 +3434,19 @@ static bool sw_polygon_clip(sw_vertex_t polygon[SW_MAX_CLIPPED_POLYGON_VERTICES]
     CLIP_AGAINST_PLANE(sw_clip_z_pos);
     CLIP_AGAINST_PLANE(sw_clip_z_neg);
 
-    if (RLSW.userState & SW_STATE_SCISSOR_TEST)
+    if (scissor)
     {
         CLIP_AGAINST_PLANE(sw_clip_scissor_x_min);
         CLIP_AGAINST_PLANE(sw_clip_scissor_x_max);
         CLIP_AGAINST_PLANE(sw_clip_scissor_y_min);
         CLIP_AGAINST_PLANE(sw_clip_scissor_y_max);
+    }
+
+    #undef CLIP_AGAINST_PLANE
+
+    if (src != polygon)
+    {
+        for (int i = 0; i < n; i++) polygon[i] = src[i];
     }
 
     *vertexCounter = n;
@@ -3357,10 +3778,18 @@ static bool sw_triangle_face_culling(void)
     // p1.x*(p2.y*p0.w - p0.y*p2.w) +
     // p2.x*(p0.y*p1.w - p1.y*p0.w)
 
-    const float sgnArea =
-        p0[0]*(p1[1]*p2[3] - p2[1]*p1[3]) +
-        p1[0]*(p2[1]*p0[3] - p0[1]*p2[3]) +
-        p2[0]*(p0[1]*p1[3] - p1[1]*p0[3]);
+    float sgnArea = 0.0f;
+    if ((p0[3] == 1.0f) && (p1[3] == 1.0f) && (p2[3] == 1.0f))
+    {
+        // Common 2D/orthographic case reduces the homogeneous determinant to the 2D cross product
+        sgnArea = (p1[0] - p0[0])*(p2[1] - p0[1]) - (p1[1] - p0[1])*(p2[0] - p0[0]);
+    }
+    else
+    {
+        sgnArea = p0[0]*(p1[1]*p2[3] - p2[1]*p1[3]) +
+                  p1[0]*(p2[1]*p0[3] - p0[1]*p2[3]) +
+                  p2[0]*(p0[1]*p1[3] - p1[1]*p0[3]);
+    }
 
     // Discard the triangle if its winding order (determined by the sign
     // of the homogeneous area/determinant) matches the culled direction
@@ -3389,25 +3818,28 @@ static void sw_triangle_clip_and_project(void)
         {
             sw_vertex_t *v = &polygon[i];
 
-            // Calculation of the reciprocal of W for normalization
-            // as well as perspective-correct attributes
-            const float wRcp = sw_rcp(v->position[3]);
+            if (v->position[3] != 1.0f)
+            {
+                // Calculation of the reciprocal of W for normalization
+                // as well as perspective-correct attributes
+                const float wRcp = sw_rcp(v->position[3]);
 
-            // Division of XYZ coordinates by weight
-            v->position[0] *= wRcp;
-            v->position[1] *= wRcp;
-            v->position[2] *= wRcp;
-            v->position[3] = wRcp;
+                // Division of XYZ coordinates by weight
+                v->position[0] *= wRcp;
+                v->position[1] *= wRcp;
+                v->position[2] *= wRcp;
+                v->position[3] = wRcp;
 
-            // Division of texture coordinates (perspective-correct)
-            v->texcoord[0] *= wRcp;
-            v->texcoord[1] *= wRcp;
+                // Division of texture coordinates (perspective-correct)
+                v->texcoord[0] *= wRcp;
+                v->texcoord[1] *= wRcp;
 
-            // Division of colors (perspective-correct)
-            v->color[0] *= wRcp;
-            v->color[1] *= wRcp;
-            v->color[2] *= wRcp;
-            v->color[3] *= wRcp;
+                // Division of colors (perspective-correct)
+                v->color[0] *= wRcp;
+                v->color[1] *= wRcp;
+                v->color[2] *= wRcp;
+                v->color[3] *= wRcp;
+            }
 
             // Transformation to screen space
             sw_project_ndc_to_screen(v->position);
@@ -3471,10 +3903,18 @@ static bool sw_quad_face_culling(void)
     // p1.x*(p2.y*p0.w - p0.y*p2.w) +
     // p2.x*(p0.y*p1.w - p1.y*p0.w)
 
-    const float sgnArea =
-        p0[0]*(p1[1]*p2[3] - p2[1]*p1[3]) +
-        p1[0]*(p2[1]*p0[3] - p0[1]*p2[3]) +
-        p2[0]*(p0[1]*p1[3] - p1[1]*p0[3]);
+    float sgnArea = 0.0f;
+    if ((p0[3] == 1.0f) && (p1[3] == 1.0f) && (p2[3] == 1.0f))
+    {
+        // Common 2D/orthographic case reduces the homogeneous determinant to the 2D cross product
+        sgnArea = (p1[0] - p0[0])*(p2[1] - p0[1]) - (p1[1] - p0[1])*(p2[0] - p0[0]);
+    }
+    else
+    {
+        sgnArea = p0[0]*(p1[1]*p2[3] - p2[1]*p1[3]) +
+                  p1[0]*(p2[1]*p0[3] - p0[1]*p2[3]) +
+                  p2[0]*(p0[1]*p1[3] - p1[1]*p0[3]);
+    }
 
     // Perform face culling based on the winding order determined by the sign
     // of the homogeneous area/determinant of triangle P0 P1 P2
@@ -3504,25 +3944,28 @@ static void sw_quad_clip_and_project(void)
         {
             sw_vertex_t *v = &polygon[i];
 
-            // Calculation of the reciprocal of W for normalization
-            // as well as perspective-correct attributes
-            const float wRcp = sw_rcp(v->position[3]);
+            if (v->position[3] != 1.0f)
+            {
+                // Calculation of the reciprocal of W for normalization
+                // as well as perspective-correct attributes
+                const float wRcp = sw_rcp(v->position[3]);
 
-            // Division of XYZ coordinates by weight
-            v->position[0] *= wRcp;
-            v->position[1] *= wRcp;
-            v->position[2] *= wRcp;
-            v->position[3] = wRcp;
+                // Division of XYZ coordinates by weight
+                v->position[0] *= wRcp;
+                v->position[1] *= wRcp;
+                v->position[2] *= wRcp;
+                v->position[3] = wRcp;
 
-            // Division of texture coordinates (perspective-correct)
-            v->texcoord[0] *= wRcp;
-            v->texcoord[1] *= wRcp;
+                // Division of texture coordinates (perspective-correct)
+                v->texcoord[0] *= wRcp;
+                v->texcoord[1] *= wRcp;
 
-            // Division of colors (perspective-correct)
-            v->color[0] *= wRcp;
-            v->color[1] *= wRcp;
-            v->color[2] *= wRcp;
-            v->color[3] *= wRcp;
+                // Division of colors (perspective-correct)
+                v->color[0] *= wRcp;
+                v->color[1] *= wRcp;
+                v->color[2] *= wRcp;
+                v->color[3] *= wRcp;
+            }
 
             // Transformation to screen space
             sw_project_ndc_to_screen(v->position);
@@ -3684,12 +4127,20 @@ static bool sw_line_clip_and_project(sw_vertex_t *v0, sw_vertex_t *v1)
     if (!sw_line_clip(v0, v1)) return false;
 
     // Convert clip coordinates to NDC
-    v0->position[3] = sw_rcp(v0->position[3]);
-    v1->position[3] = sw_rcp(v1->position[3]);
-    for (int i = 0; i < 3; i++)
+    if (v0->position[3] != 1.0f)
     {
-        v0->position[i] *= v0->position[3];
-        v1->position[i] *= v1->position[3];
+        v0->position[3] = sw_rcp(v0->position[3]);
+        v0->position[0] *= v0->position[3];
+        v0->position[1] *= v0->position[3];
+        v0->position[2] *= v0->position[3];
+    }
+
+    if (v1->position[3] != 1.0f)
+    {
+        v1->position[3] = sw_rcp(v1->position[3]);
+        v1->position[0] *= v1->position[3];
+        v1->position[1] *= v1->position[3];
+        v1->position[2] *= v1->position[3];
     }
 
     // Convert NDC coordinates to screen space
@@ -3718,13 +4169,15 @@ static void sw_line_render(uint32_t state, sw_vertex_t *vertices)
 //-------------------------------------------------------------------------------------------
 static bool sw_point_clip_and_project(sw_vertex_t *v)
 {
+    if (v->position[3] <= 0.0f) return false;
+
+    for (int_fast8_t i = 0; i < 3; i++)
+    {
+        if ((v->position[i] < -v->position[3]) || (v->position[i] > v->position[3])) return false;
+    }
+
     if (v->position[3] != 1.0f)
     {
-        for (int_fast8_t i = 0; i < 3; i++)
-        {
-            if ((v->position[i] < -v->position[3]) || (v->position[i] > v->position[3])) return false;
-        }
-
         v->position[3] = sw_rcp(v->position[3]);
         v->position[0] *= v->position[3];
         v->position[1] *= v->position[3];
@@ -3744,10 +4197,11 @@ static bool sw_point_clip_and_project(sw_vertex_t *v)
         max[1] = sw_clamp_int(RLSW.scMax[1], 0, RLSW.colorBuffer->height);
     }
 
-    bool insideX = (v->position[0] - RLSW.pointRadius < max[0]) && (v->position[0] + RLSW.pointRadius > min[0]);
-    bool insideY = (v->position[1] - RLSW.pointRadius < max[1]) && (v->position[1] + RLSW.pointRadius > min[1]);
+    int cx = (int)v->position[0];
+    int cy = (int)v->position[1];
+    int radius = (int)RLSW.pointRadius;
 
-    return (insideX && insideY);
+    return ((cx + radius >= min[0]) && (cx - radius < max[0]) && (cy + radius >= min[1]) && (cy - radius < max[1]));
 }
 
 static void sw_point_render(uint32_t state, sw_vertex_t *v)
@@ -3806,6 +4260,11 @@ static void sw_immediate_begin(SWdraw mode)
             RLSW.stackModelview[RLSW.stackModelviewCounter - 1],
             RLSW.stackProjection[RLSW.stackProjectionCounter - 1]);
 
+        const float *m = RLSW.matMVP;
+        // 2D vertices are (x, y, 0, 1), so a matrix whose z and w outputs do not depend on x/y with w=1 is 2D affine
+        RLSW.matMVPIs2DAffine = (m[2] == 0.0f) && (m[6] == 0.0f)
+                             && (m[3] == 0.0f) && (m[7] == 0.0f) && (m[15] == 1.0f);
+
 #ifdef SW_HAS_ESP_DSP
         // Pre-transpose to row-major so dspm_mult_4x4x1_f32(matMVP_rm, v, out)
         // computes M*v directly in the per-vertex hot path; 16 scalar copies
@@ -3850,6 +4309,13 @@ static void sw_immediate_set_color(const float color[4])
 
 static void sw_immediate_set_texcoord(const float texcoord[2])
 {
+    if (RLSW.textureMatrixIsIdentity)
+    {
+        RLSW.primitive.texcoord[0] = texcoord[0];
+        RLSW.primitive.texcoord[1] = texcoord[1];
+        return;
+    }
+
     const float *m = RLSW.stackTexture[RLSW.stackTextureCounter - 1];
     RLSW.primitive.texcoord[0] = m[0]*texcoord[0] + m[4]*texcoord[1] + m[12];
     RLSW.primitive.texcoord[1] = m[1]*texcoord[0] + m[5]*texcoord[1] + m[13];
@@ -3868,21 +4334,39 @@ static void sw_immediate_push_vertex(const float position[4])
     sw_vertex_t *vertex = &RLSW.primitive.buffer[RLSW.primitive.vertexCount++];
 
     // Calculate clip coordinates
+    if (RLSW.matMVPIs2DAffine && (position[2] == 0.0f) && (position[3] == 1.0f))
+    {
+        const float *m = RLSW.matMVP;
+        vertex->position[0] = m[0]*position[0] + m[4]*position[1] + m[12];
+        vertex->position[1] = m[1]*position[0] + m[5]*position[1] + m[13];
+        vertex->position[2] = m[14];
+        vertex->position[3] = 1.0f;
+    }
 #ifdef SW_HAS_ESP_DSP
-    // dspm_mult_4x4x1_f32 declares its inputs non-const; rlsw treats them as
-    // read-only and the cast is safe (the kernel only loads from B)
-    dspm_mult_4x4x1_f32(RLSW.matMVP_rm, (float *)position, vertex->position);
+    else
+    {
+        // dspm_mult_4x4x1_f32 declares its inputs non-const; rlsw treats them as
+        // read-only and the cast is safe (the kernel only loads from B)
+        dspm_mult_4x4x1_f32(RLSW.matMVP_rm, (float *)position, vertex->position);
+    }
 #else
-    const float *m = RLSW.matMVP;
-    vertex->position[0] = m[0]*position[0] + m[4]*position[1] + m[8]*position[2] + m[12]*position[3];
-    vertex->position[1] = m[1]*position[0] + m[5]*position[1] + m[9]*position[2] + m[13]*position[3];
-    vertex->position[2] = m[2]*position[0] + m[6]*position[1] + m[10]*position[2] + m[14]*position[3];
-    vertex->position[3] = m[3]*position[0] + m[7]*position[1] + m[11]*position[2] + m[15]*position[3];
+    else
+    {
+        const float *m = RLSW.matMVP;
+        vertex->position[0] = m[0]*position[0] + m[4]*position[1] + m[8]*position[2] + m[12]*position[3];
+        vertex->position[1] = m[1]*position[0] + m[5]*position[1] + m[9]*position[2] + m[13]*position[3];
+        vertex->position[2] = m[2]*position[0] + m[6]*position[1] + m[10]*position[2] + m[14]*position[3];
+        vertex->position[3] = m[3]*position[0] + m[7]*position[1] + m[11]*position[2] + m[15]*position[3];
+    }
 #endif
 
     // Copy the attributes in the current vertex
-    for (int i = 0; i < 4; i++) vertex->color[i] = RLSW.primitive.color[i];
-    for (int i = 0; i < 2; i++) vertex->texcoord[i] = RLSW.primitive.texcoord[i];
+    vertex->color[0] = RLSW.primitive.color[0];
+    vertex->color[1] = RLSW.primitive.color[1];
+    vertex->color[2] = RLSW.primitive.color[2];
+    vertex->color[3] = RLSW.primitive.color[3];
+    vertex->texcoord[0] = RLSW.primitive.texcoord[0];
+    vertex->texcoord[1] = RLSW.primitive.texcoord[1];
 
     // Track whether any vertex in this primitive has alpha < 1.0
     RLSW.primitive.hasColorAlpha |= (vertex->color[3] < 1.0f);
@@ -3980,6 +4464,8 @@ bool swInit(int w, int h)
     RLSW.stackModelviewCounter = 1;
     RLSW.stackTextureCounter = 1;
     RLSW.isDirtyMVP = false;
+    RLSW.matMVPIs2DAffine = true;
+    RLSW.textureMatrixIsIdentity = true;
 
     RLSW.primitive.texcoord[0] = 0.0f;
     RLSW.primitive.texcoord[1] = 0.0f;
@@ -3989,9 +4475,7 @@ bool swInit(int w, int h)
     RLSW.primitive.color[2] = 1.0f;
     RLSW.primitive.color[3] = 1.0f;
 
-    RLSW.srcFactor = SW_SRC_ALPHA;
-    RLSW.dstFactor = SW_ONE_MINUS_SRC_ALPHA;
-    RLSW.blendFunc = sw_blend_SRC_ALPHA_ONE_MINUS_SRC_ALPHA;
+    swBlendFunc(SW_SRC_ALPHA, SW_ONE_MINUS_SRC_ALPHA);
 
     RLSW.drawMode = SW_DRAW_INVALID;
     RLSW.polyMode = SW_FILL;
@@ -4457,6 +4941,14 @@ void swPushMatrix(void)
     }
 }
 
+static SW_INLINE void sw_texture_matrix_update_identity(void)
+{
+    const float *tm = RLSW.stackTexture[RLSW.stackTextureCounter - 1];
+    RLSW.textureMatrixIsIdentity = (tm[0] == 1.0f) && (tm[1] == 0.0f)
+                                && (tm[4] == 0.0f) && (tm[5] == 1.0f)
+                                && (tm[12] == 0.0f) && (tm[13] == 0.0f);
+}
+
 void swPopMatrix(void)
 {
     switch (RLSW.currentMatrixMode)
@@ -4492,6 +4984,7 @@ void swPopMatrix(void)
             }
 
             RLSW.currentMatrix = &RLSW.stackTexture[(--RLSW.stackTextureCounter) - 1];
+            sw_texture_matrix_update_identity();
         } break;
         default: break;
     }
@@ -4501,11 +4994,12 @@ void swLoadIdentity(void)
 {
     sw_matrix_id(*RLSW.currentMatrix);
     if (RLSW.currentMatrixMode != SW_TEXTURE) RLSW.isDirtyMVP = true;
+    else RLSW.textureMatrixIsIdentity = true;
 }
 
 void swTranslatef(float x, float y, float z)
 {
-    sw_matrix_t mat = { 0 };
+    SW_ALIGN(16) sw_matrix_t mat = { 0 };
     sw_matrix_id(mat);
 
     mat[12] = x;
@@ -4515,6 +5009,7 @@ void swTranslatef(float x, float y, float z)
     sw_matrix_mul(*RLSW.currentMatrix, mat, *RLSW.currentMatrix);
 
     if (RLSW.currentMatrixMode != SW_TEXTURE) RLSW.isDirtyMVP = true;
+    else sw_texture_matrix_update_identity();
 }
 
 void swRotatef(float angle, float x, float y, float z)
@@ -4535,7 +5030,7 @@ void swRotatef(float angle, float x, float y, float z)
     float cosres = cosf(angle);
     float t = 1.0f - cosres;
 
-    sw_matrix_t mat = { 0 };
+    SW_ALIGN(16) sw_matrix_t mat = { 0 };
 
     mat[0] = x*x*t + cosres;
     mat[1] = y*x*t + z*sinres;
@@ -4560,11 +5055,12 @@ void swRotatef(float angle, float x, float y, float z)
     sw_matrix_mul(*RLSW.currentMatrix, mat, *RLSW.currentMatrix);
 
     if (RLSW.currentMatrixMode != SW_TEXTURE) RLSW.isDirtyMVP = true;
+    else sw_texture_matrix_update_identity();
 }
 
 void swScalef(float x, float y, float z)
 {
-    sw_matrix_t mat = { 0 };
+    SW_ALIGN(16) sw_matrix_t mat = { 0 };
 
     mat[0]  = x, mat[1]  = 0, mat[2]  = 0, mat[3]  = 0;
     mat[4]  = 0, mat[5]  = y, mat[6]  = 0, mat[7]  = 0;
@@ -4574,6 +5070,7 @@ void swScalef(float x, float y, float z)
     sw_matrix_mul(*RLSW.currentMatrix, mat, *RLSW.currentMatrix);
 
     if (RLSW.currentMatrixMode != SW_TEXTURE) RLSW.isDirtyMVP = true;
+    else sw_texture_matrix_update_identity();
 }
 
 void swMultMatrixf(const float *mat)
@@ -4581,11 +5078,12 @@ void swMultMatrixf(const float *mat)
     sw_matrix_mul(*RLSW.currentMatrix, mat, *RLSW.currentMatrix);
 
     if (RLSW.currentMatrixMode != SW_TEXTURE) RLSW.isDirtyMVP = true;
+    else sw_texture_matrix_update_identity();
 }
 
 void swFrustum(double left, double right, double bottom, double top, double znear, double zfar)
 {
-    sw_matrix_t mat = { 0 };
+    SW_ALIGN(16) sw_matrix_t mat = { 0 };
 
     double rl = right - left;
     double tb = top - bottom;
@@ -4614,11 +5112,12 @@ void swFrustum(double left, double right, double bottom, double top, double znea
     sw_matrix_mul(*RLSW.currentMatrix, *RLSW.currentMatrix, mat);
 
     if (RLSW.currentMatrixMode != SW_TEXTURE) RLSW.isDirtyMVP = true;
+    else sw_texture_matrix_update_identity();
 }
 
 void swOrtho(double left, double right, double bottom, double top, double znear, double zfar)
 {
-    sw_matrix_t mat = { 0 };
+    SW_ALIGN(16) sw_matrix_t mat = { 0 };
 
     double rl = right - left;
     double tb = top - bottom;
@@ -4647,6 +5146,7 @@ void swOrtho(double left, double right, double bottom, double top, double znear,
     sw_matrix_mul(*RLSW.currentMatrix, *RLSW.currentMatrix, mat);
 
     if (RLSW.currentMatrixMode != SW_TEXTURE) RLSW.isDirtyMVP = true;
+    else sw_texture_matrix_update_identity();
 }
 
 void swBegin(SWdraw mode)
@@ -5104,14 +5604,16 @@ void swTexSubImage2D(int x, int y, int width, int height, SWformat format, SWtyp
         return;
     }
 
-    const int srcPixelSize = SW_PIXELFORMAT_SIZE[srcPixelFormat];
-    const int dstPixelSize = SW_PIXELFORMAT_SIZE[RLSW.boundTexture->format];
+    const sw_pixel_alpha_t dstAlpha = SW_PIXELFORMAT_ALPHA[RLSW.boundTexture->format];
+    const bool isFullTex = (x == 0) && (y == 0) && (width == RLSW.boundTexture->width) && (height == RLSW.boundTexture->height);
 
     const uint8_t *srcBytes = (const uint8_t *)pixels;
     uint8_t *dstBytes = (uint8_t *)RLSW.boundTexture->pixels;
 
     if (srcPixelFormat == RLSW.boundTexture->format)
     {
+        const int srcPixelSize = SW_PIXELFORMAT_SIZE[srcPixelFormat];
+        const int dstPixelSize = SW_PIXELFORMAT_SIZE[RLSW.boundTexture->format];
         const int rowSize = width*dstPixelSize;
         const int dstStride = RLSW.boundTexture->width*dstPixelSize;
         const int srcStride = width*srcPixelSize;
@@ -5119,11 +5621,59 @@ void swTexSubImage2D(int x, int y, int width, int height, SWformat format, SWtyp
         uint8_t *dstRow = dstBytes + (y*RLSW.boundTexture->width + x)*dstPixelSize;
         const uint8_t *srcRow = srcBytes;
 
-        for (int j = 0; j < height; ++j)
+        if (width == RLSW.boundTexture->width)
         {
-            for (int i = 0; i < rowSize; ++i) dstRow[i] = srcRow[i];
-            dstRow += dstStride;
-            srcRow += srcStride;
+            SW_MEMCPY(dstRow, srcRow, (size_t)rowSize*height);
+        }
+        else
+        {
+            for (int j = 0; j < height; ++j)
+            {
+                SW_MEMCPY(dstRow, srcRow, (size_t)rowSize);
+                dstRow += dstStride;
+                srcRow += srcStride;
+            }
+        }
+
+        if ((dstAlpha != SW_PIXEL_ALPHA_NONE) && (isFullTex || (RLSW.boundTexture->alpha == SW_PIXEL_ALPHA_NONE)))
+        {
+            bool alphaFound = false;
+            sw_pixel_read_color8_f readColor8 = RLSW.boundTexture->readColor8;
+            if (readColor8 != NULL)
+            {
+                for (int j = 0; (j < height) && !alphaFound; j++)
+                {
+                    for (int i = 0; i < width; i++)
+                    {
+                        uint8_t c[4] = { 0 };
+                        readColor8(c, srcBytes, (uint32_t)(j*width + i));
+                        if (c[3] < 255)
+                        {
+                            alphaFound = true;
+                            break;
+                        }
+                    }
+                }
+            }
+            else
+            {
+                for (int j = 0; (j < height) && !alphaFound; j++)
+                {
+                    for (int i = 0; i < width; i++)
+                    {
+                        float c[4] = { 0 };
+                        readColor(c, srcBytes, (uint32_t)(j*width + i));
+                        if (c[3] < 1.0f)
+                        {
+                            alphaFound = true;
+                            break;
+                        }
+                    }
+                }
+            }
+
+            if (isFullTex) RLSW.boundTexture->alpha = alphaFound? dstAlpha : SW_PIXEL_ALPHA_NONE;
+            else if (alphaFound) RLSW.boundTexture->alpha = dstAlpha;
         }
         return;
     }
@@ -5134,18 +5684,20 @@ void swTexSubImage2D(int x, int y, int width, int height, SWformat format, SWtyp
     {
         for (int i = 0; i < width; ++i)
         {
-            float color[4];
-            const int srcPixelOffset = ((j*width) + i)*srcPixelSize;
-            const int dstPixelOffset = (((y + j)*RLSW.boundTexture->width) + (x + i))*dstPixelSize;
+            float color[4] = { 0 };
+            const uint32_t srcPixelOffset = (uint32_t)(j*width + i);
+            const uint32_t dstPixelOffset = (uint32_t)((y + j)*RLSW.boundTexture->width + (x + i));
 
             readColor(color, srcBytes, srcPixelOffset);
-            alphaFound |= (color[3] < 1.0f);
-
             writeColor(dstBytes, color, dstPixelOffset);
+
+            if ((dstAlpha != SW_PIXEL_ALPHA_NONE) && !alphaFound && (color[3] < 1.0f)) alphaFound = true;
         }
     }
 
-    RLSW.boundTexture->alpha = alphaFound? SW_PIXELFORMAT_ALPHA[srcPixelFormat] : SW_PIXEL_ALPHA_NONE;
+    if (dstAlpha == SW_PIXEL_ALPHA_NONE) RLSW.boundTexture->alpha = SW_PIXEL_ALPHA_NONE;
+    else if (isFullTex) RLSW.boundTexture->alpha = alphaFound? dstAlpha : SW_PIXEL_ALPHA_NONE;
+    else if (alphaFound) RLSW.boundTexture->alpha = dstAlpha;
 }
 
 // Get pixel data from currently bound texture
@@ -5400,6 +5952,7 @@ typedef struct
 {
 #if SW_RASTER_TRIANGLE_NEEDS_PERSPECTIVE
     float dWdx;
+    bool isAffine;
 #endif
 #if (SW_RASTER_TRIANGLE_FLAGS) & SW_STATE_DEPTH_TEST
     float dZdx;
@@ -5413,12 +5966,25 @@ typedef struct
     float dTdx[2];
     float dTdy[2];
     sw_texture_sampler_f sample;
+    float constTexColor[4];
+    bool hasConstTex;
 #endif
 } SW_SPAN_CTX;
 
+#if (SW_RASTER_TRIANGLE_FLAGS) & (SW_STATE_DEPTH_TEST | SW_STATE_COLOR_INTERP | SW_STATE_TEXTURE_2D)
+#define SW_TRI_NEEDS_EDGE_FIELDS 1
+#else
+#define SW_TRI_NEEDS_EDGE_FIELDS 0
+#endif
+
 static SW_INLINE void SW_GRAD(sw_vertex_t *SW_RESTRICT out, const sw_vertex_t *SW_RESTRICT a, const sw_vertex_t *SW_RESTRICT b, float scale)
 {
+#if SW_TRI_NEEDS_EDGE_FIELDS
     SW_VEC_OP(out->position[i] = (b->position[i] - a->position[i])*scale, i, 4);
+#else
+    // Flat spans only use the interpolated X edge; Y is set per scanline
+    out->position[0] = (b->position[0] - a->position[0])*scale;
+#endif
 #if (SW_RASTER_TRIANGLE_FLAGS) & SW_STATE_COLOR_INTERP
     SW_VEC_OP(out->color[i] = (b->color[i] - a->color[i])*scale, i, 4);
 #endif
@@ -5429,7 +5995,11 @@ static SW_INLINE void SW_GRAD(sw_vertex_t *SW_RESTRICT out, const sw_vertex_t *S
 
 static SW_INLINE void SW_VADD(sw_vertex_t *SW_RESTRICT out, const sw_vertex_t *SW_RESTRICT inc)
 {
+#if SW_TRI_NEEDS_EDGE_FIELDS
     SW_VEC_OP(out->position[i] += inc->position[i], i, 4);
+#else
+    out->position[0] += inc->position[0];
+#endif
 #if (SW_RASTER_TRIANGLE_FLAGS) & SW_STATE_COLOR_INTERP
     SW_VEC_OP(out->color[i] += inc->color[i], i, 4);
 #endif
@@ -5440,7 +6010,11 @@ static SW_INLINE void SW_VADD(sw_vertex_t *SW_RESTRICT out, const sw_vertex_t *S
 
 static SW_INLINE void SW_VMAD(sw_vertex_t *SW_RESTRICT out, const sw_vertex_t *SW_RESTRICT inc, float scale)
 {
+#if SW_TRI_NEEDS_EDGE_FIELDS
     SW_VEC_OP(out->position[i] += inc->position[i]*scale, i, 4);
+#else
+    out->position[0] += inc->position[0]*scale;
+#endif
 #if (SW_RASTER_TRIANGLE_FLAGS) & SW_STATE_COLOR_INTERP
     SW_VEC_OP(out->color[i] += inc->color[i]*scale, i, 4);
 #endif
@@ -5466,71 +6040,149 @@ static void SW_RASTER_TRIANGLE_SPAN(const sw_vertex_t *start, const sw_vertex_t 
     int xLoopEnd = (xEnd <= RLSW.colorBuffer->width)? xEnd : RLSW.colorBuffer->width;
     if (xLoopStart >= xLoopEnd) return; // Nothing to draw
 
+#if (SW_RASTER_TRIANGLE_FLAGS) == 0
+    sw_pixel_buf_t px = { 0 };
+    SW_FRAMEBUFFER_COLOR_SET(px.u8, ctx->flatColor, 0);
+    uint8_t *dst = (uint8_t *)(RLSW.colorBuffer->pixels) + (y*RLSW.colorBuffer->width + xLoopStart)*SW_FRAMEBUFFER_COLOR_SIZE;
+    sw_fill_span(dst, xLoopEnd - xLoopStart, SW_FRAMEBUFFER_COLOR_SIZE, px);
+    return;
+#else
+    #if (SW_RASTER_TRIANGLE_FLAGS) == SW_STATE_BLEND
+        if ((RLSW.blendFlags & SW_BLEND_FLAG_ZERO_ALPHA_NOOP) && (ctx->flatColor[3] == 0.0f)) return;
+        if ((RLSW.blendFlags & SW_BLEND_FLAG_OPAQUE_ALPHA_SRC) && (ctx->flatColor[3] == 1.0f))
+        {
+            sw_pixel_buf_t px = { 0 };
+            SW_FRAMEBUFFER_COLOR_SET(px.u8, ctx->flatColor, 0);
+            uint8_t *dst = (uint8_t *)(RLSW.colorBuffer->pixels) + (y*RLSW.colorBuffer->width + xLoopStart)*SW_FRAMEBUFFER_COLOR_SIZE;
+            sw_fill_span(dst, xLoopEnd - xLoopStart, SW_FRAMEBUFFER_COLOR_SIZE, px);
+            return;
+        }
+    #elif (SW_RASTER_TRIANGLE_FLAGS) == SW_STATE_TEXTURE_2D
+        if (ctx->hasConstTex)
+        {
+            sw_pixel_buf_t px = { 0 };
+            SW_FRAMEBUFFER_COLOR_SET(px.u8, ctx->flatColor, 0);
+            uint8_t *dst = (uint8_t *)(RLSW.colorBuffer->pixels) + (y*RLSW.colorBuffer->width + xLoopStart)*SW_FRAMEBUFFER_COLOR_SIZE;
+            sw_fill_span(dst, xLoopEnd - xLoopStart, SW_FRAMEBUFFER_COLOR_SIZE, px);
+            return;
+        }
+    #elif (SW_RASTER_TRIANGLE_FLAGS) == (SW_STATE_TEXTURE_2D | SW_STATE_BLEND)
+        if (ctx->hasConstTex)
+        {
+            if ((RLSW.blendFlags & SW_BLEND_FLAG_ZERO_ALPHA_NOOP) && (ctx->flatColor[3] == 0.0f)) return;
+            if ((RLSW.blendFlags & SW_BLEND_FLAG_OPAQUE_ALPHA_SRC) && (ctx->flatColor[3] == 1.0f))
+            {
+                sw_pixel_buf_t px = { 0 };
+                SW_FRAMEBUFFER_COLOR_SET(px.u8, ctx->flatColor, 0);
+                uint8_t *dst = (uint8_t *)(RLSW.colorBuffer->pixels) + (y*RLSW.colorBuffer->width + xLoopStart)*SW_FRAMEBUFFER_COLOR_SIZE;
+                sw_fill_span(dst, xLoopEnd - xLoopStart, SW_FRAMEBUFFER_COLOR_SIZE, px);
+                return;
+            }
+
+            uint8_t *cPtr = (uint8_t *)(RLSW.colorBuffer->pixels) + (y*RLSW.colorBuffer->width + xLoopStart)*SW_FRAMEBUFFER_COLOR_SIZE;
+            for (int x = xLoopStart; x < xLoopEnd; x++, cPtr += SW_FRAMEBUFFER_COLOR_SIZE)
+            {
+                sw_write_blended_pixel(cPtr, ctx->flatColor);
+            }
+            return;
+        }
+    #endif
+
+    #if SW_TRI_NEEDS_EDGE_FIELDS
     // Compute the subpixel distance to traverse before the first pixel
     // Also step further into them to move away from the colorbuffer edge
     float xSubstep = 1.0f - sw_fract(start->position[0]);
     float dxStart = (float)(xLoopStart - xStart);
     float xOffset = xSubstep + dxStart;
+    #endif
 
     // Pre-calculate the starting pointers for the framebuffer row
     int baseOffset = y*RLSW.colorBuffer->width + xLoopStart;
     uint8_t *cPtr = (uint8_t *)(RLSW.colorBuffer->pixels) + baseOffset*SW_FRAMEBUFFER_COLOR_SIZE;
-#if (SW_RASTER_TRIANGLE_FLAGS) & SW_STATE_DEPTH_TEST
+    #if (SW_RASTER_TRIANGLE_FLAGS) & SW_STATE_DEPTH_TEST
     uint8_t *dPtr = (uint8_t *)(RLSW.depthBuffer->pixels) + baseOffset*SW_FRAMEBUFFER_DEPTH_SIZE;
-#endif
+    #endif
 
     // Initializing the interpolation starting values
-#if (SW_RASTER_TRIANGLE_FLAGS) & SW_STATE_DEPTH_TEST
+    #if (SW_RASTER_TRIANGLE_FLAGS) & SW_STATE_DEPTH_TEST
     float z = start->position[2] + ctx->dZdx*xOffset;
-#endif
-#if SW_RASTER_TRIANGLE_NEEDS_PERSPECTIVE
+    #endif
+    #if SW_RASTER_TRIANGLE_NEEDS_PERSPECTIVE
     float w = start->position[3] + ctx->dWdx*xOffset;
-#endif
-#if (SW_RASTER_TRIANGLE_FLAGS) & SW_STATE_COLOR_INTERP
+    #endif
+    #if (SW_RASTER_TRIANGLE_FLAGS) & SW_STATE_COLOR_INTERP
     float color[4];
     SW_VEC_OP(color[i] = start->color[i] + ctx->dCdx[i]*xOffset, i, 4);
-#else
+    #else
     // Flat: constant across the whole triangle, computed once for the whole span
     const float *srcColor = ctx->flatColor;
-#endif
-#if (SW_RASTER_TRIANGLE_FLAGS) & SW_STATE_TEXTURE_2D
+    #endif
+    #if (SW_RASTER_TRIANGLE_FLAGS) & SW_STATE_TEXTURE_2D
     float texcoord[2];
     SW_VEC_OP(texcoord[i] = start->texcoord[i] + ctx->dTdx[i]*xOffset, i, 2);
-#endif
+    #endif
 
-#define SW_AFFINE_BLOCK 16
+    #define SW_AFFINE_BLOCK 16
 
     int x = xLoopStart;
     while (x < xLoopEnd)
     {
     #if SW_RASTER_TRIANGLE_NEEDS_PERSPECTIVE
-        // Clamp last block to remaining pixels
-        int blockEnd = x + SW_AFFINE_BLOCK;
-        if (blockEnd > xLoopEnd) blockEnd = xLoopEnd;
-        float blockLenF = (float)(blockEnd - x);
-        float blockLenRcp = sw_rcp(blockLenF);
+        int blockEnd = xLoopEnd;
+        float blockLenF = 0.0f;
+        float blockLenRcp = 0.0f;
+        float wRcpA = 1.0f;
+        float wB = 1.0f;
+        float wRcpB = 1.0f;
 
-        // Only 2 '1/w' here; none inside the pixel loop
-        float wRcpA = sw_rcp(w);
-        float wB = w + ctx->dWdx*blockLenF;
-        float wRcpB = sw_rcp(wB);
+        if (!ctx->isAffine)
+        {
+            // Clamp last block to remaining pixels
+            blockEnd = x + SW_AFFINE_BLOCK;
+            if (blockEnd > xLoopEnd) blockEnd = xLoopEnd;
+            blockLenF = (float)(blockEnd - x);
+            blockLenRcp = sw_rcp(blockLenF);
+
+            // Only 2 '1/w' here; none inside the pixel loop
+            wRcpA = sw_rcp(w);
+            wB = w + ctx->dWdx*blockLenF;
+            wRcpB = sw_rcp(wB);
+        }
     #else
         // Nothing perspective-correct to interpolate: one block covers the whole span
         int blockEnd = xLoopEnd;
     #endif
 
     #if (SW_RASTER_TRIANGLE_FLAGS) & SW_STATE_COLOR_INTERP
-        // Perspective-correct color at both block endpoints, then affine gradient
-        float srcColor[4], dSrcColor[4];
-        SW_VEC_OP(srcColor[i] = color[i]*wRcpA, i, 4);
-        SW_VEC_OP(dSrcColor[i] = ((color[i] + ctx->dCdx[i]*blockLenF)*wRcpB - srcColor[i])*blockLenRcp, i, 4);
+        float srcColor[4];
+        float dSrcColor[4];
+        if (ctx->isAffine)
+        {
+            SW_VEC_OP(srcColor[i] = color[i], i, 4);
+            SW_VEC_OP(dSrcColor[i] = ctx->dCdx[i], i, 4);
+        }
+        else
+        {
+            // Perspective-correct color at both block endpoints, then affine gradient
+            SW_VEC_OP(srcColor[i] = color[i]*wRcpA, i, 4);
+            SW_VEC_OP(dSrcColor[i] = ((color[i] + ctx->dCdx[i]*blockLenF)*wRcpB - srcColor[i])*blockLenRcp, i, 4);
+        }
     #endif
 
     #if (SW_RASTER_TRIANGLE_FLAGS) & SW_STATE_TEXTURE_2D
-        // Perspective-correct UVs at both endpoints, then affine gradient
-        float tcAffine[2], dTcAffine[2];
-        SW_VEC_OP(tcAffine[i] = texcoord[i]*wRcpA, i, 2);
-        SW_VEC_OP(dTcAffine[i] = ((texcoord[i] + ctx->dTdx[i]*blockLenF)*wRcpB - tcAffine[i])*blockLenRcp, i, 2);
+        float tcAffine[2];
+        float dTcAffine[2];
+        if (ctx->isAffine)
+        {
+            SW_VEC_OP(tcAffine[i] = texcoord[i], i, 2);
+            SW_VEC_OP(dTcAffine[i] = ctx->dTdx[i], i, 2);
+        }
+        else
+        {
+            // Perspective-correct UVs at both endpoints, then affine gradient
+            SW_VEC_OP(tcAffine[i] = texcoord[i]*wRcpA, i, 2);
+            SW_VEC_OP(dTcAffine[i] = ((texcoord[i] + ctx->dTdx[i]*blockLenF)*wRcpB - tcAffine[i])*blockLenRcp, i, 2);
+        }
     #endif
 
         // Inner span pixel loop
@@ -5545,20 +6197,27 @@ static void SW_RASTER_TRIANGLE_SPAN(const sw_vertex_t *start, const sw_vertex_t 
 
             #if (SW_RASTER_TRIANGLE_FLAGS) & SW_STATE_TEXTURE_2D
                 float finalColor[4];
-                ctx->sample(finalColor, RLSW.boundTexture, tcAffine[0], tcAffine[1]);
-                SW_VEC_OP(finalColor[i] *= srcColor[i], i, 4);
+                if (ctx->hasConstTex)
+                {
+                    #if (SW_RASTER_TRIANGLE_FLAGS) & SW_STATE_COLOR_INTERP
+                        SW_VEC_OP(finalColor[i] = srcColor[i]*ctx->constTexColor[i], i, 4);
+                    #else
+                        // Uniform texel color is already folded into ctx->flatColor
+                        SW_VEC_OP(finalColor[i] = srcColor[i], i, 4);
+                    #endif
+                }
+                else
+                {
+                    ctx->sample(finalColor, RLSW.boundTexture, tcAffine[0], tcAffine[1]);
+                    SW_VEC_OP(finalColor[i] *= srcColor[i], i, 4);
+                }
                 #define SW_FINAL_COLOR finalColor
             #else
                 #define SW_FINAL_COLOR srcColor
             #endif
 
             #if (SW_RASTER_TRIANGLE_FLAGS) & SW_STATE_BLEND
-            {
-                float dstColor[4];
-                SW_FRAMEBUFFER_COLOR_GET(dstColor, cPtr, 0);
-                RLSW.blendFunc(dstColor, SW_FINAL_COLOR);
-                SW_FRAMEBUFFER_COLOR_SET(cPtr, dstColor, 0);
-            }
+                sw_write_blended_pixel(cPtr, SW_FINAL_COLOR);
             #else
                 SW_FRAMEBUFFER_COLOR_SET(cPtr, SW_FINAL_COLOR, 0);
             #endif
@@ -5583,19 +6242,22 @@ static void SW_RASTER_TRIANGLE_SPAN(const sw_vertex_t *start, const sw_vertex_t 
         #endif
         }
 
-#if SW_RASTER_TRIANGLE_NEEDS_PERSPECTIVE
+        if (x >= xLoopEnd) break;
+
+    #if SW_RASTER_TRIANGLE_NEEDS_PERSPECTIVE
         // Advance perspective-space accumulators by the full block width
         w = wB;
-    #if (SW_RASTER_TRIANGLE_FLAGS) & SW_STATE_COLOR_INTERP
+        #if (SW_RASTER_TRIANGLE_FLAGS) & SW_STATE_COLOR_INTERP
         SW_VEC_OP(color[i] += ctx->dCdx[i]*blockLenF, i, 4);
-    #endif
-    #if (SW_RASTER_TRIANGLE_FLAGS) & SW_STATE_TEXTURE_2D
+        #endif
+        #if (SW_RASTER_TRIANGLE_FLAGS) & SW_STATE_TEXTURE_2D
         SW_VEC_OP(texcoord[i] += ctx->dTdx[i]*blockLenF, i, 2);
+        #endif
     #endif
-#endif
     }
 
-#undef SW_AFFINE_BLOCK
+    #undef SW_AFFINE_BLOCK
+#endif
 }
 
 static void SW_RASTER_TRIANGLE(const sw_vertex_t *v0, const sw_vertex_t *v1, const sw_vertex_t *v2)
@@ -5622,39 +6284,79 @@ static void SW_RASTER_TRIANGLE(const sw_vertex_t *v0, const sw_vertex_t *v1, con
     float h01Rcp = (h01 > 1e-6f)? sw_rcp(h01) : 0.0f;
     float h12Rcp = (h12 > 1e-6f)? sw_rcp(h12) : 0.0f;
 
-    // D = twice the signed screen area; also the shared denominator of the
-    // barycentric plane solve used below for whole-triangle x/y derivatives
+    // D = twice the signed screen area; flat states only use it to reject degenerate triangles
     float e1x = v1->position[0] - v0->position[0];
     float e2x = v2->position[0] - v0->position[0];
     float D = e1x*h02 - e2x*h01;
     if (fabsf(D) < 1e-9f) return; // Degenerate (zero screen area): nothing to rasterize
+
+    SW_SPAN_CTX ctx = { 0 };
+#if SW_TRI_NEEDS_EDGE_FIELDS
     float DRcp = sw_rcp(D);
 
     // Whole-triangle xy-derivatives of an affine attribute (constant for every scanline)
     #define SW_DADX(A0, A1, A2) ((((A1)-(A0))*h02 - ((A2)-(A0))*h01)*DRcp)
     #define SW_DADY(A0, A1, A2) ((((A2)-(A0))*e1x - ((A1)-(A0))*e2x)*DRcp)
 
-    SW_SPAN_CTX ctx;
-#if SW_RASTER_TRIANGLE_NEEDS_PERSPECTIVE
-    ctx.dWdx = SW_DADX(v0->position[3], v1->position[3], v2->position[3]);
-#endif
-#if (SW_RASTER_TRIANGLE_FLAGS) & SW_STATE_DEPTH_TEST
+    #if SW_RASTER_TRIANGLE_NEEDS_PERSPECTIVE
+    ctx.isAffine = (v0->position[3] == 1.0f) && (v1->position[3] == 1.0f) && (v2->position[3] == 1.0f);
+    ctx.dWdx = ctx.isAffine? 0.0f : SW_DADX(v0->position[3], v1->position[3], v2->position[3]);
+    #endif
+    #if (SW_RASTER_TRIANGLE_FLAGS) & SW_STATE_DEPTH_TEST
     ctx.dZdx = SW_DADX(v0->position[2], v1->position[2], v2->position[2]);
-#endif
-#if (SW_RASTER_TRIANGLE_FLAGS) & SW_STATE_COLOR_INTERP
+    #endif
+    #if (SW_RASTER_TRIANGLE_FLAGS) & SW_STATE_COLOR_INTERP
     SW_VEC_OP(ctx.dCdx[i] = SW_DADX(v0->color[i], v1->color[i], v2->color[i]), i, 4);
-#else
-    float flatWRcp = sw_rcp(v0->position[3]);
+    #else
+    float flatWRcp = (v0->position[3] == 1.0f)? 1.0f : sw_rcp(v0->position[3]);
     SW_VEC_OP(ctx.flatColor[i] = v0->color[i]*flatWRcp, i, 4);
-#endif
-#if (SW_RASTER_TRIANGLE_FLAGS) & SW_STATE_TEXTURE_2D
+    #endif
+    #if (SW_RASTER_TRIANGLE_FLAGS) & SW_STATE_TEXTURE_2D
     SW_VEC_OP(ctx.dTdx[i] = SW_DADX(v0->texcoord[i], v1->texcoord[i], v2->texcoord[i]), i, 2);
     SW_VEC_OP(ctx.dTdy[i] = SW_DADY(v0->texcoord[i], v1->texcoord[i], v2->texcoord[i]), i, 2);
     ctx.sample = sw_texture_pick_sampler(RLSW.boundTexture, ctx.dTdx, ctx.dTdy);
-#endif
+    if (((RLSW.boundTexture->width == 1) && (RLSW.boundTexture->height == 1))
+     || (ctx.isAffine && (ctx.sample != sw_texture_sample_linear)))
+    {
+        float u0 = v0->texcoord[0];
+        float u1 = v1->texcoord[0];
+        float u2 = v2->texcoord[0];
+        float tv0 = v0->texcoord[1];
+        float tv1 = v1->texcoord[1];
+        float tv2 = v2->texcoord[1];
+        // Skip NaN UVs before bounding-box math
+        float uvSum = u0 + u1 + u2 + tv0 + tv1 + tv2;
+        if (uvSum <= uvSum)
+        {
+            float uMin = (u0 < u1)? ((u0 < u2)? u0 : u2) : ((u1 < u2)? u1 : u2);
+            float uMax = (u0 > u1)? ((u0 > u2)? u0 : u2) : ((u1 > u2)? u1 : u2);
+            float vMin = (tv0 < tv1)? ((tv0 < tv2)? tv0 : tv2) : ((tv1 < tv2)? tv1 : tv2);
+            float vMax = (tv0 > tv1)? ((tv0 > tv2)? tv0 : tv2) : ((tv1 > tv2)? tv1 : tv2);
+            float pad = 1e-4f + (float)(RLSW.colorBuffer->width + RLSW.colorBuffer->height)*2.5e-7f;
+            float uPad = (uMin == uMax)? 0.0f : pad;
+            float vPad = (vMin == vMax)? 0.0f : pad;
+            int pixelArea = (fabsf(D) >= 256.0f)? 16384 : (int)(fabsf(D)*0.5f);
+
+            ctx.hasConstTex = sw_texture_try_const_color(ctx.constTexColor, RLSW.boundTexture,
+                uMin, uMax, vMin, vMax, uPad, vPad, pixelArea);
+            #if !((SW_RASTER_TRIANGLE_FLAGS) & SW_STATE_COLOR_INTERP)
+            if (ctx.hasConstTex) SW_VEC_OP(ctx.flatColor[i] *= ctx.constTexColor[i], i, 4);
+            #endif
+        }
+    }
+    #endif
 
     #undef SW_DADX
     #undef SW_DADY
+#else
+    // Flat triangle without depth, color interpolation, or texture
+    const float flatWRcp = (v0->position[3] == 1.0f)? 1.0f : sw_rcp(v0->position[3]);
+    SW_VEC_OP(ctx.flatColor[i] = v0->color[i]*flatWRcp, i, 4);
+#endif
+
+#if ((SW_RASTER_TRIANGLE_FLAGS) & SW_STATE_BLEND) && !((SW_RASTER_TRIANGLE_FLAGS) & (SW_STATE_DEPTH_TEST | SW_STATE_COLOR_INTERP))
+    if ((RLSW.blendFlags & SW_BLEND_FLAG_ZERO_ALPHA_NOOP) && (ctx.flatColor[3] == 0.0f)) return;
+#endif
 
     // Compute gradients for each side of the triangle
     sw_vertex_t dVXdy02, dVXdy01, dVXdy12;
@@ -5704,6 +6406,8 @@ static void SW_RASTER_TRIANGLE(const sw_vertex_t *v0, const sw_vertex_t *v1, con
         SW_VADD(&rVert, &dVXdy12);
     }
 }
+
+#undef SW_TRI_NEEDS_EDGE_FIELDS
 
 #endif // SW_RASTER_TRIANGLE_STATES
 //-------------------------------------------------------------------------------------------
@@ -5756,7 +6460,8 @@ static void SW_RASTER_QUAD(const sw_vertex_t *a, const sw_vertex_t *b,
     float h = (float)(yMax - yMin);
     if ((w <= 0) || (h <= 0)) return;
 
-    // Per-quad setup, independent of pipeline state
+    // Gradients and subpixel steps are only needed when depth or attributes vary across the quad
+#if (SW_RASTER_QUAD_FLAGS) & (SW_STATE_DEPTH_TEST | SW_STATE_COLOR_INTERP | SW_STATE_TEXTURE_2D)
     float wRcp = sw_rcp(w);
     float hRcp = sw_rcp(h);
     float xSubstep = 1.0f - sw_fract(tl->position[0]);
@@ -5764,6 +6469,7 @@ static void SW_RASTER_QUAD(const sw_vertex_t *a, const sw_vertex_t *b,
     // Distance the in-bounds boundary is from the quad's edges, only on the left and top
     float dxMin = (float)(xLoopMin - xMin);
     float dyMin = (float)(yLoopMin - yMin);
+#endif
     int stride = RLSW.colorBuffer->width;
     uint8_t *cPixels = RLSW.colorBuffer->pixels;
 #if (SW_RASTER_QUAD_FLAGS) & SW_STATE_DEPTH_TEST
@@ -5798,8 +6504,126 @@ static void SW_RASTER_QUAD(const sw_vertex_t *a, const sw_vertex_t *b,
 
     // Constant across the whole quad: resolved once, called directly per pixel
     sw_texture_sampler_f sample = sw_texture_pick_sampler(RLSW.boundTexture, dTdx, dTdy);
+
+    bool hasConstTex = false;
+    float constTexColor[4] = { 0 };
+    if (((RLSW.boundTexture->width == 1) && (RLSW.boundTexture->height == 1)) || (sample != sw_texture_sample_linear))
+    {
+        // Skip NaN UVs/deltas before bounding-box math
+        float uvSum = tcRow[0] + tcRow[1] + dTdx[0] + dTdy[0] + dTdx[1] + dTdy[1];
+        if (uvSum <= uvSum)
+        {
+            int span = xLoopMax - xLoopMin;
+            int rows = yLoopMax - yLoopMin;
+            float uA = tcRow[0];
+            float uB = tcRow[0] + (float)(span - 1)*dTdx[0];
+            float uC = (float)(rows - 1)*dTdy[0];
+            float uMin = ((uA < uB)? uA : uB) + ((uC < 0.0f)? uC : 0.0f);
+            float uMax = ((uA > uB)? uA : uB) + ((uC > 0.0f)? uC : 0.0f);
+            float vA = tcRow[1];
+            float vB = tcRow[1] + (float)(span - 1)*dTdx[1];
+            float vC = (float)(rows - 1)*dTdy[1];
+            float vMin = ((vA < vB)? vA : vB) + ((vC < 0.0f)? vC : 0.0f);
+            float vMax = ((vA > vB)? vA : vB) + ((vC > 0.0f)? vC : 0.0f);
+            float pad = 1e-5f + (float)(span + rows)*2.5e-7f;
+            float uPad = ((dTdx[0] != 0.0f) || (dTdy[0] != 0.0f))? pad : 0.0f;
+            float vPad = ((dTdx[1] != 0.0f) || (dTdy[1] != 0.0f))? pad : 0.0f;
+            int pixelArea = ((span >= 128) || (rows >= 128))? 16384 : span*rows;
+
+            hasConstTex = sw_texture_try_const_color(constTexColor, RLSW.boundTexture,
+                uMin, uMax, vMin, vMax, uPad, vPad, pixelArea);
+        }
+    }
+
+    #if !((SW_RASTER_QUAD_FLAGS) & SW_STATE_COLOR_INTERP)
+    float foldedColor[4] = { 0 };
+    if (hasConstTex)
+    {
+        SW_VEC_OP(foldedColor[i] = flatColor[i]*constTexColor[i], i, 4);
+        flatColor = foldedColor;
+    }
+    #else
+    if (hasConstTex)
+    {
+        SW_VEC_OP(cRow[i] *= constTexColor[i], i, 4);
+        SW_VEC_OP(dCdx[i] *= constTexColor[i], i, 4);
+        SW_VEC_OP(dCdy[i] *= constTexColor[i], i, 4);
+    }
+    #endif
 #endif
 
+#if !((SW_RASTER_QUAD_FLAGS) & SW_STATE_DEPTH_TEST)
+    #if !((SW_RASTER_QUAD_FLAGS) & SW_STATE_COLOR_INTERP)
+        #if (SW_RASTER_QUAD_FLAGS) & SW_STATE_BLEND
+            if ((RLSW.blendFlags & SW_BLEND_FLAG_ZERO_ALPHA_NOOP) && (flatColor[3] == 0.0f)) return;
+        #endif
+
+        #if (SW_RASTER_QUAD_FLAGS) & SW_STATE_TEXTURE_2D
+        if (hasConstTex)
+        #endif
+        {
+            #if (SW_RASTER_QUAD_FLAGS) & SW_STATE_BLEND
+            if ((RLSW.blendFlags & SW_BLEND_FLAG_OPAQUE_ALPHA_SRC) && (flatColor[3] == 1.0f))
+            #endif
+            {
+                sw_pixel_buf_t px = { 0 };
+                SW_FRAMEBUFFER_COLOR_SET(px.u8, flatColor, 0);
+                int span = xLoopMax - xLoopMin;
+                int rowStep = stride*SW_FRAMEBUFFER_COLOR_SIZE;
+                uint8_t *dst = cPixels + (yLoopMin*stride + xLoopMin)*SW_FRAMEBUFFER_COLOR_SIZE;
+                for (int y = yLoopMin; y < yLoopMax; y++, dst += rowStep)
+                {
+                    sw_fill_span(dst, span, SW_FRAMEBUFFER_COLOR_SIZE, px);
+                }
+                return;
+            }
+
+            #if ((SW_RASTER_QUAD_FLAGS) & (SW_STATE_TEXTURE_2D | SW_STATE_BLEND)) == (SW_STATE_TEXTURE_2D | SW_STATE_BLEND)
+            int span = xLoopMax - xLoopMin;
+            int rowStep = stride*SW_FRAMEBUFFER_COLOR_SIZE;
+            uint8_t *row = cPixels + (yLoopMin*stride + xLoopMin)*SW_FRAMEBUFFER_COLOR_SIZE;
+            for (int y = yLoopMin; y < yLoopMax; y++, row += rowStep)
+            {
+                uint8_t *cPtr = row;
+                for (int x = 0; x < span; x++, cPtr += SW_FRAMEBUFFER_COLOR_SIZE)
+                {
+                    sw_write_blended_pixel(cPtr, flatColor);
+                }
+            }
+            return;
+            #endif
+        }
+    #else
+        // Vertical-only gradients have a constant color per scanline
+        if ((dCdx[0] == 0.0f) && (dCdx[1] == 0.0f) && (dCdx[2] == 0.0f) && (dCdx[3] == 0.0f)
+        #if (SW_RASTER_QUAD_FLAGS) & SW_STATE_TEXTURE_2D
+         && hasConstTex
+        #endif
+        )
+        {
+            #if (SW_RASTER_QUAD_FLAGS) & SW_STATE_BLEND
+            if ((RLSW.blendFlags & SW_BLEND_FLAG_ZERO_ALPHA_NOOP) && (cRow[3] == 0.0f) && (dCdy[3] == 0.0f)) return;
+            if ((RLSW.blendFlags & SW_BLEND_FLAG_OPAQUE_ALPHA_SRC) && (cRow[3] == 1.0f) && (dCdy[3] == 0.0f))
+            #endif
+            {
+                float rowColor[4] = { cRow[0], cRow[1], cRow[2], cRow[3] };
+                int span = xLoopMax - xLoopMin;
+                int rowStep = stride*SW_FRAMEBUFFER_COLOR_SIZE;
+                uint8_t *dst = cPixels + (yLoopMin*stride + xLoopMin)*SW_FRAMEBUFFER_COLOR_SIZE;
+                for (int y = yLoopMin; y < yLoopMax; y++, dst += rowStep)
+                {
+                    sw_pixel_buf_t px = { 0 };
+                    SW_FRAMEBUFFER_COLOR_SET(px.u8, rowColor, 0);
+                    sw_fill_span(dst, span, SW_FRAMEBUFFER_COLOR_SIZE, px);
+                    SW_VEC_OP(rowColor[i] += dCdy[i], i, 4);
+                }
+                return;
+            }
+        }
+    #endif
+#endif
+
+#if (SW_RASTER_QUAD_FLAGS) != 0
     for (int y = yLoopMin; y < yLoopMax; y++)
     {
         int baseOffset = y*stride + xLoopMin;
@@ -5823,15 +6647,6 @@ static void SW_RASTER_QUAD(const sw_vertex_t *a, const sw_vertex_t *b,
             #define SW_QUAD_BASE_COLOR flatColor
         #endif
 
-        #if (SW_RASTER_QUAD_FLAGS) & SW_STATE_TEXTURE_2D
-            // Mutable copy: about to be modulated by the sampled texel below
-            float srcColor[4];
-            SW_VEC_OP(srcColor[i] = SW_QUAD_BASE_COLOR[i], i, 4);
-        #else
-            // Never mutated past this point: alias directly, no copy needed
-            const float *srcColor = SW_QUAD_BASE_COLOR;
-        #endif
-
         #if (SW_RASTER_QUAD_FLAGS) & SW_STATE_DEPTH_TEST
             float depth = SW_FRAMEBUFFER_DEPTH_GET(dPtr, 0);
             if (z <= depth)
@@ -5840,19 +6655,29 @@ static void SW_RASTER_QUAD(const sw_vertex_t *a, const sw_vertex_t *b,
         #endif
 
             #if (SW_RASTER_QUAD_FLAGS) & SW_STATE_TEXTURE_2D
-                float texColor[4];
-                sample(texColor, RLSW.boundTexture, tc[0], tc[1]);
-                SW_VEC_OP(srcColor[i] *= texColor[i], i, 4);
+                float finalColor[4];
+                if (hasConstTex)
+                {
+                    // Uniform texel color is already folded into flatColor / cRow above
+                    SW_VEC_OP(finalColor[i] = SW_QUAD_BASE_COLOR[i], i, 4);
+                }
+                else
+                {
+                    sample(finalColor, RLSW.boundTexture, tc[0], tc[1]);
+                    SW_VEC_OP(finalColor[i] *= SW_QUAD_BASE_COLOR[i], i, 4);
+                }
+                #define SW_FINAL_COLOR finalColor
+            #else
+                #define SW_FINAL_COLOR SW_QUAD_BASE_COLOR
             #endif
 
             #if (SW_RASTER_QUAD_FLAGS) & SW_STATE_BLEND
-                float dstColor[4];
-                SW_FRAMEBUFFER_COLOR_GET(dstColor, cPtr, 0);
-                RLSW.blendFunc(dstColor, srcColor);
-                SW_FRAMEBUFFER_COLOR_SET(cPtr, dstColor, 0);
+                sw_write_blended_pixel(cPtr, SW_FINAL_COLOR);
             #else
-                SW_FRAMEBUFFER_COLOR_SET(cPtr, srcColor, 0);
+                SW_FRAMEBUFFER_COLOR_SET(cPtr, SW_FINAL_COLOR, 0);
             #endif
+
+            #undef SW_FINAL_COLOR
 
         #if (SW_RASTER_QUAD_FLAGS) & SW_STATE_DEPTH_TEST
             }
@@ -5889,7 +6714,8 @@ static void SW_RASTER_QUAD(const sw_vertex_t *a, const sw_vertex_t *b,
     #endif
     }
 
-#undef SW_QUAD_BASE_COLOR
+    #undef SW_QUAD_BASE_COLOR
+#endif
 }
 
 #endif // SW_RASTER_QUAD_STATES
@@ -5982,10 +6808,7 @@ static void SW_RASTER_LINE_THIN(const sw_vertex_t *v0, const sw_vertex_t *v1)
         #endif
 
         #if (SW_RASTER_LINE_FLAGS) & SW_STATE_BLEND
-            float dstColor[4];
-            SW_FRAMEBUFFER_COLOR_GET(dstColor, cPtr, 0);
-            RLSW.blendFunc(dstColor, srcColor);
-            SW_FRAMEBUFFER_COLOR_SET(cPtr, dstColor, 0);
+            sw_write_blended_pixel(cPtr, srcColor);
         #else
             SW_FRAMEBUFFER_COLOR_SET(cPtr, srcColor, 0);
         #endif
@@ -6092,10 +6915,7 @@ static void SW_RASTER_POINT_PIXEL(int x, int y, float z, const float color[4])
 
     #if (SW_RASTER_POINT_FLAGS) & SW_STATE_BLEND
     {
-        float dstColor[4];
-        SW_FRAMEBUFFER_COLOR_GET(dstColor, cPtr, 0);
-        RLSW.blendFunc(dstColor, color);
-        SW_FRAMEBUFFER_COLOR_SET(cPtr, dstColor, 0);
+        sw_write_blended_pixel(cPtr, color);
     }
     #else
     {
@@ -6106,17 +6926,35 @@ static void SW_RASTER_POINT_PIXEL(int x, int y, float z, const float color[4])
 
 static void SW_RASTER_POINT(const sw_vertex_t *v)
 {
-    int cx = v->position[0];
-    int cy = v->position[1];
+    int cx = (int)v->position[0];
+    int cy = (int)v->position[1];
     float cz = v->position[2];
-    int radius = RLSW.pointRadius;
+    int radius = (int)RLSW.pointRadius;
     const float *color = v->color;
 
-    for (int dy = -radius; dy <= radius; dy++)
+    int fbMinX = 0;
+    int fbMinY = 0;
+    int fbMaxX = RLSW.colorBuffer->width;
+    int fbMaxY = RLSW.colorBuffer->height;
+
+    if (RLSW.userState & SW_STATE_SCISSOR_TEST)
     {
-        for (int dx = -radius; dx <= radius; dx++)
+        fbMinX = sw_clamp_int(RLSW.scMin[0], 0, RLSW.colorBuffer->width);
+        fbMinY = sw_clamp_int(RLSW.scMin[1], 0, RLSW.colorBuffer->height);
+        fbMaxX = sw_clamp_int(RLSW.scMax[0], 0, RLSW.colorBuffer->width);
+        fbMaxY = sw_clamp_int(RLSW.scMax[1], 0, RLSW.colorBuffer->height);
+    }
+
+    int xMin = (cx - radius > fbMinX)? (cx - radius) : fbMinX;
+    int yMin = (cy - radius > fbMinY)? (cy - radius) : fbMinY;
+    int xMax = (cx + radius + 1 < fbMaxX)? (cx + radius + 1) : fbMaxX;
+    int yMax = (cy + radius + 1 < fbMaxY)? (cy + radius + 1) : fbMaxY;
+
+    for (int y = yMin; y < yMax; y++)
+    {
+        for (int x = xMin; x < xMax; x++)
         {
-            SW_RASTER_POINT_PIXEL(cx + dx, cy + dy, cz, color);
+            SW_RASTER_POINT_PIXEL(x, y, cz, color);
         }
     }
 }
