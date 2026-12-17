@@ -5055,6 +5055,11 @@ void DrawTexturePro(Texture2D texture, Rectangle srcrec, Rectangle dstrec, Vecto
             bottomRight.y = y + (dx + dstrec.width)*sinRotation + (dy + dstrec.height)*cosRotation;
         }
 
+        float u0 = srcrec.x/width;
+        float u1 = (srcrec.x + srcrec.width)/width;
+        float v0 = srcrec.y/height;
+        float v1 = (srcrec.y + srcrec.height)/height;
+
         rlSetTexture(texture.id);
         rlBegin(RL_QUADS);
 
@@ -5062,23 +5067,23 @@ void DrawTexturePro(Texture2D texture, Rectangle srcrec, Rectangle dstrec, Vecto
             rlNormal3f(0.0f, 0.0f, 1.0f);                          // Normal vector pointing towards viewer
 
             // Top-left corner for texture and quad
-            if (flipX) rlTexCoord2f((srcrec.x + srcrec.width)/width, srcrec.y/height);
-            else rlTexCoord2f(srcrec.x/width, srcrec.y/height);
+            if (flipX) rlTexCoord2f(u1, v0);
+            else rlTexCoord2f(u0, v0);
             rlVertex2f(topLeft.x, topLeft.y);
 
             // Bottom-left corner for texture and quad
-            if (flipX) rlTexCoord2f((srcrec.x + srcrec.width)/width, (srcrec.y + srcrec.height)/height);
-            else rlTexCoord2f(srcrec.x/width, (srcrec.y + srcrec.height)/height);
+            if (flipX) rlTexCoord2f(u1, v1);
+            else rlTexCoord2f(u0, v1);
             rlVertex2f(bottomLeft.x, bottomLeft.y);
 
             // Bottom-right corner for texture and quad
-            if (flipX) rlTexCoord2f(srcrec.x/width, (srcrec.y + srcrec.height)/height);
-            else rlTexCoord2f((srcrec.x + srcrec.width)/width, (srcrec.y + srcrec.height)/height);
+            if (flipX) rlTexCoord2f(u0, v1);
+            else rlTexCoord2f(u1, v1);
             rlVertex2f(bottomRight.x, bottomRight.y);
 
             // Top-right corner for texture and quad
-            if (flipX) rlTexCoord2f(srcrec.x/width, srcrec.y/height);
-            else rlTexCoord2f((srcrec.x + srcrec.width)/width, srcrec.y/height);
+            if (flipX) rlTexCoord2f(u0, v0);
+            else rlTexCoord2f(u1, v0);
             rlVertex2f(topRight.x, topRight.y);
 
         rlEnd();
