@@ -78,6 +78,12 @@
 //----------------------------------------------------------------------------------
 static Texture2D texShapes = { 1, 1, 1, 1, 7 };                // Texture used on shapes drawing (white pixel loaded by rlgl)
 static Rectangle texShapesRec = { 0.0f, 0.0f, 1.0f, 1.0f };    // Texture source rectangle used on shapes drawing
+static Rectangle texShapesUV = { 0.0f, 0.0f, 1.0f, 1.0f };     // Cached normalized texShapesRec (avoids 8 divisions per shape)
+
+//----------------------------------------------------------------------------------
+// Module Internal Functions Declaration
+//----------------------------------------------------------------------------------
+static Rectangle GetShapesTextureUV(void);                          // Get normalized shapes texture rectangle
 
 //----------------------------------------------------------------------------------
 // Module Functions Definition
@@ -90,7 +96,7 @@ void SetShapesTexture(Texture2D texture, Rectangle rec)
     // Reset texture to default pixel if required
     // WARNING: Shapes texture should be probably better validated,
     // it can break the rendering of all shapes if misused
-    if ((texture.id == 0) || (rec.width == 0) || (rec.height == 0))
+    if ((texture.id == 0) || (texture.width <= 0) || (texture.height <= 0) || (rec.width == 0) || (rec.height == 0))
     {
         texShapes = (Texture2D){ 1, 1, 1, 1, 7 };
         texShapesRec = (Rectangle){ 0.0f, 0.0f, 1.0f, 1.0f };
@@ -100,6 +106,19 @@ void SetShapesTexture(Texture2D texture, Rectangle rec)
         texShapes = texture;
         texShapesRec = rec;
     }
+
+    texShapesUV = (Rectangle){
+        texShapesRec.x/(float)texShapes.width,
+        texShapesRec.y/(float)texShapes.height,
+        texShapesRec.width/(float)texShapes.width,
+        texShapesRec.height/(float)texShapes.height
+    };
+}
+
+// Get normalized shapes texture rectangle (internal)
+static Rectangle GetShapesTextureUV(void)
+{
+    return texShapesUV;
 }
 
 // Get texture that is used for shapes drawing
@@ -125,23 +144,23 @@ void DrawPixelV(Vector2 position, Color color)
 {
 #if SUPPORT_QUADS_DRAW_MODE
     rlSetTexture(GetShapesTexture().id);
-    Rectangle shapeRect = GetShapesTextureRectangle();
+    Rectangle shapeRect = GetShapesTextureUV();
 
     rlBegin(RL_QUADS);
 
         rlNormal3f(0.0f, 0.0f, 1.0f);
         rlColor4ub(color.r, color.g, color.b, color.a);
 
-        rlTexCoord2f(shapeRect.x/texShapes.width, shapeRect.y/texShapes.height);
+        rlTexCoord2f(shapeRect.x, shapeRect.y);
         rlVertex2f(position.x, position.y);
 
-        rlTexCoord2f(shapeRect.x/texShapes.width, (shapeRect.y + shapeRect.height)/texShapes.height);
+        rlTexCoord2f(shapeRect.x, shapeRect.y + shapeRect.height);
         rlVertex2f(position.x, position.y + 1);
 
-        rlTexCoord2f((shapeRect.x + shapeRect.width)/texShapes.width, (shapeRect.y + shapeRect.height)/texShapes.height);
+        rlTexCoord2f(shapeRect.x + shapeRect.width, shapeRect.y + shapeRect.height);
         rlVertex2f(position.x + 1, position.y + 1);
 
-        rlTexCoord2f((shapeRect.x + shapeRect.width)/texShapes.width, shapeRect.y/texShapes.height);
+        rlTexCoord2f(shapeRect.x + shapeRect.width, shapeRect.y);
         rlVertex2f(position.x + 1, position.y);
 
     rlEnd();
@@ -325,25 +344,25 @@ void DrawTriangleGradient(Vector2 v1, Vector2 v2, Vector2 v3, Color c1, Color c2
 {
 #if SUPPORT_QUADS_DRAW_MODE
     rlSetTexture(GetShapesTexture().id);
-    Rectangle shapeRect = GetShapesTextureRectangle();
+    Rectangle shapeRect = GetShapesTextureUV();
 
     rlBegin(RL_QUADS);
         rlNormal3f(0.0f, 0.0f, 1.0f);
 
         rlColor4ub(c1.r, c1.g, c1.b, c1.a);
-        rlTexCoord2f(shapeRect.x/texShapes.width, shapeRect.y/texShapes.height);
+        rlTexCoord2f(shapeRect.x, shapeRect.y);
         rlVertex2f(v1.x, v1.y);
 
         rlColor4ub(c2.r, c2.g, c2.b, c2.a);
-        rlTexCoord2f(shapeRect.x/texShapes.width, (shapeRect.y + shapeRect.height)/texShapes.height);
+        rlTexCoord2f(shapeRect.x, shapeRect.y + shapeRect.height);
         rlVertex2f(v2.x, v2.y);
 
         rlColor4ub(c3.r, c3.g, c3.b, c3.a);
-        rlTexCoord2f((shapeRect.x + shapeRect.width)/texShapes.width, (shapeRect.y + shapeRect.height)/texShapes.height);
+        rlTexCoord2f(shapeRect.x + shapeRect.width, shapeRect.y + shapeRect.height);
         rlVertex2f(v3.x, v3.y);
 
         rlColor4ub(c3.r, c3.g, c3.b, c3.a);
-        rlTexCoord2f((shapeRect.x + shapeRect.width)/texShapes.width, shapeRect.y/texShapes.height);
+        rlTexCoord2f(shapeRect.x + shapeRect.width, shapeRect.y);
         rlVertex2f(v3.x, v3.y);
     rlEnd();
 
@@ -453,49 +472,49 @@ void DrawTriangleLinesEx(Vector2 v1, Vector2 v2, Vector2 v3, float thick, Color 
 
 #if SUPPORT_QUADS_DRAW_MODE
     rlSetTexture(GetShapesTexture().id);
-    Rectangle shapeRect = GetShapesTextureRectangle();
+    Rectangle shapeRect = GetShapesTextureUV();
 
     rlBegin(RL_QUADS);
 
         rlColor4ub(color.r, color.g, color.b, color.a);
 
         // Edge 3
-        rlTexCoord2f(shapeRect.x/texShapes.width, shapeRect.y/texShapes.height);
+        rlTexCoord2f(shapeRect.x, shapeRect.y);
         rlVertex2f(v1.x, v1.y);
 
-        rlTexCoord2f(shapeRect.x/texShapes.width, (shapeRect.y + shapeRect.height)/texShapes.height);
+        rlTexCoord2f(shapeRect.x, shapeRect.y + shapeRect.height);
         rlVertex2f(v2.x, v2.y);
 
-        rlTexCoord2f((shapeRect.x + shapeRect.width)/texShapes.width, (shapeRect.y + shapeRect.height)/texShapes.height);
+        rlTexCoord2f(shapeRect.x + shapeRect.width, shapeRect.y + shapeRect.height);
         rlVertex2f(v5.x, v5.y);
 
-        rlTexCoord2f((shapeRect.x + shapeRect.width)/texShapes.width, shapeRect.y/texShapes.height);
+        rlTexCoord2f(shapeRect.x + shapeRect.width, shapeRect.y);
         rlVertex2f(v4.x, v4.y);
 
         // Edge 1
-        rlTexCoord2f(shapeRect.x/texShapes.width, shapeRect.y/texShapes.height);
+        rlTexCoord2f(shapeRect.x, shapeRect.y);
         rlVertex2f(v2.x, v2.y);
 
-        rlTexCoord2f(shapeRect.x/texShapes.width, (shapeRect.y + shapeRect.height)/texShapes.height);
+        rlTexCoord2f(shapeRect.x, shapeRect.y + shapeRect.height);
         rlVertex2f(v3.x, v3.y);
 
-        rlTexCoord2f((shapeRect.x + shapeRect.width)/texShapes.width, (shapeRect.y + shapeRect.height)/texShapes.height);
+        rlTexCoord2f(shapeRect.x + shapeRect.width, shapeRect.y + shapeRect.height);
         rlVertex2f(v6.x, v6.y);
 
-        rlTexCoord2f((shapeRect.x + shapeRect.width)/texShapes.width, shapeRect.y/texShapes.height);
+        rlTexCoord2f(shapeRect.x + shapeRect.width, shapeRect.y);
         rlVertex2f(v5.x, v5.y);
 
         // Edge 2
-        rlTexCoord2f(shapeRect.x/texShapes.width, shapeRect.y/texShapes.height);
+        rlTexCoord2f(shapeRect.x, shapeRect.y);
         rlVertex2f(v3.x, v3.y);
 
-        rlTexCoord2f(shapeRect.x/texShapes.width, (shapeRect.y + shapeRect.height)/texShapes.height);
+        rlTexCoord2f(shapeRect.x, shapeRect.y + shapeRect.height);
         rlVertex2f(v1.x, v1.y);
 
-        rlTexCoord2f((shapeRect.x + shapeRect.width)/texShapes.width, (shapeRect.y + shapeRect.height)/texShapes.height);
+        rlTexCoord2f(shapeRect.x + shapeRect.width, shapeRect.y + shapeRect.height);
         rlVertex2f(v4.x, v4.y);
 
-        rlTexCoord2f((shapeRect.x + shapeRect.width)/texShapes.width, shapeRect.y/texShapes.height);
+        rlTexCoord2f(shapeRect.x + shapeRect.width, shapeRect.y);
         rlVertex2f(v6.x, v6.y);
 
     rlEnd();
@@ -545,23 +564,23 @@ void DrawTriangleFan(const Vector2 *points, int pointCount, Color color)
     if (pointCount >= 3)
     {
         rlSetTexture(GetShapesTexture().id);
-        Rectangle shapeRect = GetShapesTextureRectangle();
+        Rectangle shapeRect = GetShapesTextureUV();
 
         rlBegin(RL_QUADS);
             rlColor4ub(color.r, color.g, color.b, color.a);
 
             for (int i = 1; i < pointCount - 1; i++)
             {
-                rlTexCoord2f(shapeRect.x/texShapes.width, shapeRect.y/texShapes.height);
+                rlTexCoord2f(shapeRect.x, shapeRect.y);
                 rlVertex2f(points[0].x, points[0].y);
 
-                rlTexCoord2f(shapeRect.x/texShapes.width, (shapeRect.y + shapeRect.height)/texShapes.height);
+                rlTexCoord2f(shapeRect.x, shapeRect.y + shapeRect.height);
                 rlVertex2f(points[i].x, points[i].y);
 
-                rlTexCoord2f((shapeRect.x + shapeRect.width)/texShapes.width, (shapeRect.y + shapeRect.height)/texShapes.height);
+                rlTexCoord2f(shapeRect.x + shapeRect.width, shapeRect.y + shapeRect.height);
                 rlVertex2f(points[i + 1].x, points[i + 1].y);
 
-                rlTexCoord2f((shapeRect.x + shapeRect.width)/texShapes.width, shapeRect.y/texShapes.height);
+                rlTexCoord2f(shapeRect.x + shapeRect.width, shapeRect.y);
                 rlVertex2f(points[i + 1].x, points[i + 1].y);
             }
         rlEnd();
@@ -658,23 +677,23 @@ void DrawRectanglePro(Rectangle rec, Vector2 origin, float rotation, Color color
 
 #if SUPPORT_QUADS_DRAW_MODE
     rlSetTexture(GetShapesTexture().id);
-    Rectangle shapeRect = GetShapesTextureRectangle();
+    Rectangle shapeRect = GetShapesTextureUV();
 
     rlBegin(RL_QUADS);
 
         rlNormal3f(0.0f, 0.0f, 1.0f);
         rlColor4ub(color.r, color.g, color.b, color.a);
 
-        rlTexCoord2f(shapeRect.x/texShapes.width, shapeRect.y/texShapes.height);
+        rlTexCoord2f(shapeRect.x, shapeRect.y);
         rlVertex2f(topLeft.x, topLeft.y);
 
-        rlTexCoord2f(shapeRect.x/texShapes.width, (shapeRect.y + shapeRect.height)/texShapes.height);
+        rlTexCoord2f(shapeRect.x, shapeRect.y + shapeRect.height);
         rlVertex2f(bottomLeft.x, bottomLeft.y);
 
-        rlTexCoord2f((shapeRect.x + shapeRect.width)/texShapes.width, (shapeRect.y + shapeRect.height)/texShapes.height);
+        rlTexCoord2f(shapeRect.x + shapeRect.width, shapeRect.y + shapeRect.height);
         rlVertex2f(bottomRight.x, bottomRight.y);
 
-        rlTexCoord2f((shapeRect.x + shapeRect.width)/texShapes.width, shapeRect.y/texShapes.height);
+        rlTexCoord2f(shapeRect.x + shapeRect.width, shapeRect.y);
         rlVertex2f(topRight.x, topRight.y);
 
     rlEnd();
@@ -713,26 +732,26 @@ void DrawRectangleGradientH(int posX, int posY, int width, int height, Color lef
 void DrawRectangleGradientEx(Rectangle rec, Color col1, Color col2, Color col3, Color col4)
 {
     rlSetTexture(GetShapesTexture().id);
-    Rectangle shapeRect = GetShapesTextureRectangle();
+    Rectangle shapeRect = GetShapesTextureUV();
 
     rlBegin(RL_QUADS);
         rlNormal3f(0.0f, 0.0f, 1.0f);
 
         // NOTE: Default raylib font character 95 is a white square
         rlColor4ub(col1.r, col1.g, col1.b, col1.a);
-        rlTexCoord2f(shapeRect.x/texShapes.width, shapeRect.y/texShapes.height);
+        rlTexCoord2f(shapeRect.x, shapeRect.y);
         rlVertex2f(rec.x, rec.y);
 
         rlColor4ub(col2.r, col2.g, col2.b, col2.a);
-        rlTexCoord2f(shapeRect.x/texShapes.width, (shapeRect.y + shapeRect.height)/texShapes.height);
+        rlTexCoord2f(shapeRect.x, shapeRect.y + shapeRect.height);
         rlVertex2f(rec.x, rec.y + rec.height);
 
         rlColor4ub(col3.r, col3.g, col3.b, col3.a);
-        rlTexCoord2f((shapeRect.x + shapeRect.width)/texShapes.width, (shapeRect.y + shapeRect.height)/texShapes.height);
+        rlTexCoord2f(shapeRect.x + shapeRect.width, shapeRect.y + shapeRect.height);
         rlVertex2f(rec.x + rec.width, rec.y + rec.height);
 
         rlColor4ub(col4.r, col4.g, col4.b, col4.a);
-        rlTexCoord2f((shapeRect.x + shapeRect.width)/texShapes.width, shapeRect.y/texShapes.height);
+        rlTexCoord2f(shapeRect.x + shapeRect.width, shapeRect.y);
         rlVertex2f(rec.x + rec.width, rec.y);
     rlEnd();
 
@@ -940,7 +959,7 @@ void DrawRectangleRounded(Rectangle rec, float roundness, int segments, Color co
 
 #if SUPPORT_QUADS_DRAW_MODE
     rlSetTexture(GetShapesTexture().id);
-    Rectangle shapeRect = GetShapesTextureRectangle();
+    Rectangle shapeRect = GetShapesTextureUV();
 
     rlBegin(RL_QUADS);
         // Draw all the 4 corners: [1] Upper Left Corner, [3] Upper Right Corner, [5] Lower Right Corner, [7] Lower Left Corner
@@ -953,16 +972,16 @@ void DrawRectangleRounded(Rectangle rec, float roundness, int segments, Color co
             for (int i = 0; i < segments/2; i++)
             {
                 rlColor4ub(color.r, color.g, color.b, color.a);
-                rlTexCoord2f(shapeRect.x/texShapes.width, shapeRect.y/texShapes.height);
+                rlTexCoord2f(shapeRect.x, shapeRect.y);
                 rlVertex2f(center.x, center.y);
 
-                rlTexCoord2f((shapeRect.x + shapeRect.width)/texShapes.width, shapeRect.y/texShapes.height);
+                rlTexCoord2f(shapeRect.x + shapeRect.width, shapeRect.y);
                 rlVertex2f(center.x + cosf(DEG2RAD*(angle + stepLength*2))*radius, center.y + sinf(DEG2RAD*(angle + stepLength*2))*radius);
 
-                rlTexCoord2f((shapeRect.x + shapeRect.width)/texShapes.width, (shapeRect.y + shapeRect.height)/texShapes.height);
+                rlTexCoord2f(shapeRect.x + shapeRect.width, shapeRect.y + shapeRect.height);
                 rlVertex2f(center.x + cosf(DEG2RAD*(angle + stepLength))*radius, center.y + sinf(DEG2RAD*(angle + stepLength))*radius);
 
-                rlTexCoord2f(shapeRect.x/texShapes.width, (shapeRect.y + shapeRect.height)/texShapes.height);
+                rlTexCoord2f(shapeRect.x, shapeRect.y + shapeRect.height);
                 rlVertex2f(center.x + cosf(DEG2RAD*angle)*radius, center.y + sinf(DEG2RAD*angle)*radius);
 
                 angle += (stepLength*2);
@@ -972,73 +991,73 @@ void DrawRectangleRounded(Rectangle rec, float roundness, int segments, Color co
             if ((segments%2) == 1)
             {
                 rlColor4ub(color.r, color.g, color.b, color.a);
-                rlTexCoord2f(shapeRect.x/texShapes.width, shapeRect.y/texShapes.height);
+                rlTexCoord2f(shapeRect.x, shapeRect.y);
                 rlVertex2f(center.x, center.y);
 
-                rlTexCoord2f((shapeRect.x + shapeRect.width)/texShapes.width, (shapeRect.y + shapeRect.height)/texShapes.height);
+                rlTexCoord2f(shapeRect.x + shapeRect.width, shapeRect.y + shapeRect.height);
                 rlVertex2f(center.x + cosf(DEG2RAD*(angle + stepLength))*radius, center.y + sinf(DEG2RAD*(angle + stepLength))*radius);
 
-                rlTexCoord2f(shapeRect.x/texShapes.width, (shapeRect.y + shapeRect.height)/texShapes.height);
+                rlTexCoord2f(shapeRect.x, shapeRect.y + shapeRect.height);
                 rlVertex2f(center.x + cosf(DEG2RAD*angle)*radius, center.y + sinf(DEG2RAD*angle)*radius);
 
-                rlTexCoord2f((shapeRect.x + shapeRect.width)/texShapes.width, shapeRect.y/texShapes.height);
+                rlTexCoord2f(shapeRect.x + shapeRect.width, shapeRect.y);
                 rlVertex2f(center.x, center.y);
             }
         }
 
         // [2] Upper Rectangle
         rlColor4ub(color.r, color.g, color.b, color.a);
-        rlTexCoord2f(shapeRect.x/texShapes.width, shapeRect.y/texShapes.height);
+        rlTexCoord2f(shapeRect.x, shapeRect.y);
         rlVertex2f(points[0].x, points[0].y);
-        rlTexCoord2f(shapeRect.x/texShapes.width, (shapeRect.y + shapeRect.height)/texShapes.height);
+        rlTexCoord2f(shapeRect.x, shapeRect.y + shapeRect.height);
         rlVertex2f(points[8].x, points[8].y);
-        rlTexCoord2f((shapeRect.x + shapeRect.width)/texShapes.width, (shapeRect.y + shapeRect.height)/texShapes.height);
+        rlTexCoord2f(shapeRect.x + shapeRect.width, shapeRect.y + shapeRect.height);
         rlVertex2f(points[9].x, points[9].y);
-        rlTexCoord2f((shapeRect.x + shapeRect.width)/texShapes.width, shapeRect.y/texShapes.height);
+        rlTexCoord2f(shapeRect.x + shapeRect.width, shapeRect.y);
         rlVertex2f(points[1].x, points[1].y);
 
         // [4] Right Rectangle
         rlColor4ub(color.r, color.g, color.b, color.a);
-        rlTexCoord2f(shapeRect.x/texShapes.width, shapeRect.y/texShapes.height);
+        rlTexCoord2f(shapeRect.x, shapeRect.y);
         rlVertex2f(points[2].x, points[2].y);
-        rlTexCoord2f(shapeRect.x/texShapes.width, (shapeRect.y + shapeRect.height)/texShapes.height);
+        rlTexCoord2f(shapeRect.x, shapeRect.y + shapeRect.height);
         rlVertex2f(points[9].x, points[9].y);
-        rlTexCoord2f((shapeRect.x + shapeRect.width)/texShapes.width, (shapeRect.y + shapeRect.height)/texShapes.height);
+        rlTexCoord2f(shapeRect.x + shapeRect.width, shapeRect.y + shapeRect.height);
         rlVertex2f(points[10].x, points[10].y);
-        rlTexCoord2f((shapeRect.x + shapeRect.width)/texShapes.width, shapeRect.y/texShapes.height);
+        rlTexCoord2f(shapeRect.x + shapeRect.width, shapeRect.y);
         rlVertex2f(points[3].x, points[3].y);
 
         // [6] Bottom Rectangle
         rlColor4ub(color.r, color.g, color.b, color.a);
-        rlTexCoord2f(shapeRect.x/texShapes.width, shapeRect.y/texShapes.height);
+        rlTexCoord2f(shapeRect.x, shapeRect.y);
         rlVertex2f(points[11].x, points[11].y);
-        rlTexCoord2f(shapeRect.x/texShapes.width, (shapeRect.y + shapeRect.height)/texShapes.height);
+        rlTexCoord2f(shapeRect.x, shapeRect.y + shapeRect.height);
         rlVertex2f(points[5].x, points[5].y);
-        rlTexCoord2f((shapeRect.x + shapeRect.width)/texShapes.width, (shapeRect.y + shapeRect.height)/texShapes.height);
+        rlTexCoord2f(shapeRect.x + shapeRect.width, shapeRect.y + shapeRect.height);
         rlVertex2f(points[4].x, points[4].y);
-        rlTexCoord2f((shapeRect.x + shapeRect.width)/texShapes.width, shapeRect.y/texShapes.height);
+        rlTexCoord2f(shapeRect.x + shapeRect.width, shapeRect.y);
         rlVertex2f(points[10].x, points[10].y);
 
         // [8] Left Rectangle
         rlColor4ub(color.r, color.g, color.b, color.a);
-        rlTexCoord2f(shapeRect.x/texShapes.width, shapeRect.y/texShapes.height);
+        rlTexCoord2f(shapeRect.x, shapeRect.y);
         rlVertex2f(points[7].x, points[7].y);
-        rlTexCoord2f(shapeRect.x/texShapes.width, (shapeRect.y + shapeRect.height)/texShapes.height);
+        rlTexCoord2f(shapeRect.x, shapeRect.y + shapeRect.height);
         rlVertex2f(points[6].x, points[6].y);
-        rlTexCoord2f((shapeRect.x + shapeRect.width)/texShapes.width, (shapeRect.y + shapeRect.height)/texShapes.height);
+        rlTexCoord2f(shapeRect.x + shapeRect.width, shapeRect.y + shapeRect.height);
         rlVertex2f(points[11].x, points[11].y);
-        rlTexCoord2f((shapeRect.x + shapeRect.width)/texShapes.width, shapeRect.y/texShapes.height);
+        rlTexCoord2f(shapeRect.x + shapeRect.width, shapeRect.y);
         rlVertex2f(points[8].x, points[8].y);
 
         // [9] Middle Rectangle
         rlColor4ub(color.r, color.g, color.b, color.a);
-        rlTexCoord2f(shapeRect.x/texShapes.width, shapeRect.y/texShapes.height);
+        rlTexCoord2f(shapeRect.x, shapeRect.y);
         rlVertex2f(points[8].x, points[8].y);
-        rlTexCoord2f(shapeRect.x/texShapes.width, (shapeRect.y + shapeRect.height)/texShapes.height);
+        rlTexCoord2f(shapeRect.x, shapeRect.y + shapeRect.height);
         rlVertex2f(points[11].x, points[11].y);
-        rlTexCoord2f((shapeRect.x + shapeRect.width)/texShapes.width, (shapeRect.y + shapeRect.height)/texShapes.height);
+        rlTexCoord2f(shapeRect.x + shapeRect.width, shapeRect.y + shapeRect.height);
         rlVertex2f(points[10].x, points[10].y);
-        rlTexCoord2f((shapeRect.x + shapeRect.width)/texShapes.width, shapeRect.y/texShapes.height);
+        rlTexCoord2f(shapeRect.x + shapeRect.width, shapeRect.y);
         rlVertex2f(points[9].x, points[9].y);
 
     rlEnd();
@@ -1365,7 +1384,7 @@ void DrawRectangleRoundedLinesEx(Rectangle rec, float roundness, int segments, f
 
 #if SUPPORT_QUADS_DRAW_MODE
     rlSetTexture(GetShapesTexture().id);
-    Rectangle shapeRect = GetShapesTextureRectangle();
+    Rectangle shapeRect = GetShapesTextureUV();
 
     rlBegin(RL_QUADS);
 
@@ -1378,16 +1397,16 @@ void DrawRectangleRoundedLinesEx(Rectangle rec, float roundness, int segments, f
             {
                 rlColor4ub(color.r, color.g, color.b, color.a);
 
-                rlTexCoord2f(shapeRect.x/texShapes.width, shapeRect.y/texShapes.height);
+                rlTexCoord2f(shapeRect.x, shapeRect.y);
                 rlVertex2f(center.x + cosf(DEG2RAD*angle)*innerRadius, center.y + sinf(DEG2RAD*angle)*innerRadius);
 
-                rlTexCoord2f((shapeRect.x + shapeRect.width)/texShapes.width, shapeRect.y/texShapes.height);
+                rlTexCoord2f(shapeRect.x + shapeRect.width, shapeRect.y);
                 rlVertex2f(center.x + cosf(DEG2RAD*(angle + stepLength))*innerRadius, center.y + sinf(DEG2RAD*(angle + stepLength))*innerRadius);
 
-                rlTexCoord2f((shapeRect.x + shapeRect.width)/texShapes.width, (shapeRect.y + shapeRect.height)/texShapes.height);
+                rlTexCoord2f(shapeRect.x + shapeRect.width, shapeRect.y + shapeRect.height);
                 rlVertex2f(center.x + cosf(DEG2RAD*(angle + stepLength))*outerRadius, center.y + sinf(DEG2RAD*(angle + stepLength))*outerRadius);
 
-                rlTexCoord2f(shapeRect.x/texShapes.width, (shapeRect.y + shapeRect.height)/texShapes.height);
+                rlTexCoord2f(shapeRect.x, shapeRect.y + shapeRect.height);
                 rlVertex2f(center.x + cosf(DEG2RAD*angle)*outerRadius, center.y + sinf(DEG2RAD*angle)*outerRadius);
 
                 angle += stepLength;
@@ -1396,46 +1415,46 @@ void DrawRectangleRoundedLinesEx(Rectangle rec, float roundness, int segments, f
 
         // Upper rectangle
         rlColor4ub(color.r, color.g, color.b, color.a);
-        rlTexCoord2f(shapeRect.x/texShapes.width, shapeRect.y/texShapes.height);
+        rlTexCoord2f(shapeRect.x, shapeRect.y);
         rlVertex2f(points[0].x, points[0].y);
-        rlTexCoord2f(shapeRect.x/texShapes.width, (shapeRect.y + shapeRect.height)/texShapes.height);
+        rlTexCoord2f(shapeRect.x, shapeRect.y + shapeRect.height);
         rlVertex2f(points[8].x, points[8].y);
-        rlTexCoord2f((shapeRect.x + shapeRect.width)/texShapes.width, (shapeRect.y + shapeRect.height)/texShapes.height);
+        rlTexCoord2f(shapeRect.x + shapeRect.width, shapeRect.y + shapeRect.height);
         rlVertex2f(points[9].x, points[9].y);
-        rlTexCoord2f((shapeRect.x + shapeRect.width)/texShapes.width, shapeRect.y/texShapes.height);
+        rlTexCoord2f(shapeRect.x + shapeRect.width, shapeRect.y);
         rlVertex2f(points[1].x, points[1].y);
 
         // Right rectangle
         rlColor4ub(color.r, color.g, color.b, color.a);
-        rlTexCoord2f(shapeRect.x/texShapes.width, shapeRect.y/texShapes.height);
+        rlTexCoord2f(shapeRect.x, shapeRect.y);
         rlVertex2f(points[2].x, points[2].y);
-        rlTexCoord2f(shapeRect.x/texShapes.width, (shapeRect.y + shapeRect.height)/texShapes.height);
+        rlTexCoord2f(shapeRect.x, shapeRect.y + shapeRect.height);
         rlVertex2f(points[10].x, points[10].y);
-        rlTexCoord2f((shapeRect.x + shapeRect.width)/texShapes.width, (shapeRect.y + shapeRect.height)/texShapes.height);
+        rlTexCoord2f(shapeRect.x + shapeRect.width, shapeRect.y + shapeRect.height);
         rlVertex2f(points[11].x, points[11].y);
-        rlTexCoord2f((shapeRect.x + shapeRect.width)/texShapes.width, shapeRect.y/texShapes.height);
+        rlTexCoord2f(shapeRect.x + shapeRect.width, shapeRect.y);
         rlVertex2f(points[3].x, points[3].y);
 
         // Lower rectangle
         rlColor4ub(color.r, color.g, color.b, color.a);
-        rlTexCoord2f(shapeRect.x/texShapes.width, shapeRect.y/texShapes.height);
+        rlTexCoord2f(shapeRect.x, shapeRect.y);
         rlVertex2f(points[13].x, points[13].y);
-        rlTexCoord2f(shapeRect.x/texShapes.width, (shapeRect.y + shapeRect.height)/texShapes.height);
+        rlTexCoord2f(shapeRect.x, shapeRect.y + shapeRect.height);
         rlVertex2f(points[5].x, points[5].y);
-        rlTexCoord2f((shapeRect.x + shapeRect.width)/texShapes.width, (shapeRect.y + shapeRect.height)/texShapes.height);
+        rlTexCoord2f(shapeRect.x + shapeRect.width, shapeRect.y + shapeRect.height);
         rlVertex2f(points[4].x, points[4].y);
-        rlTexCoord2f((shapeRect.x + shapeRect.width)/texShapes.width, shapeRect.y/texShapes.height);
+        rlTexCoord2f(shapeRect.x + shapeRect.width, shapeRect.y);
         rlVertex2f(points[12].x, points[12].y);
 
         // Left rectangle
         rlColor4ub(color.r, color.g, color.b, color.a);
-        rlTexCoord2f(shapeRect.x/texShapes.width, shapeRect.y/texShapes.height);
+        rlTexCoord2f(shapeRect.x, shapeRect.y);
         rlVertex2f(points[15].x, points[15].y);
-        rlTexCoord2f(shapeRect.x/texShapes.width, (shapeRect.y + shapeRect.height)/texShapes.height);
+        rlTexCoord2f(shapeRect.x, shapeRect.y + shapeRect.height);
         rlVertex2f(points[7].x, points[7].y);
-        rlTexCoord2f((shapeRect.x + shapeRect.width)/texShapes.width, (shapeRect.y + shapeRect.height)/texShapes.height);
+        rlTexCoord2f(shapeRect.x + shapeRect.width, shapeRect.y + shapeRect.height);
         rlVertex2f(points[6].x, points[6].y);
-        rlTexCoord2f((shapeRect.x + shapeRect.width)/texShapes.width, shapeRect.y/texShapes.height);
+        rlTexCoord2f(shapeRect.x + shapeRect.width, shapeRect.y);
         rlVertex2f(points[14].x, points[14].y);
 
     rlEnd();
@@ -1513,7 +1532,7 @@ void DrawPoly(Vector2 center, int sides, float radius, float rotation, Color col
 
 #if SUPPORT_QUADS_DRAW_MODE
     rlSetTexture(GetShapesTexture().id);
-    Rectangle shapeRect = GetShapesTextureRectangle();
+    Rectangle shapeRect = GetShapesTextureUV();
 
     rlBegin(RL_QUADS);
         for (int i = 0; i < sides; i++)
@@ -1521,16 +1540,16 @@ void DrawPoly(Vector2 center, int sides, float radius, float rotation, Color col
             rlColor4ub(color.r, color.g, color.b, color.a);
             float nextAngle = centralAngle + angleStep;
 
-            rlTexCoord2f(shapeRect.x/texShapes.width, shapeRect.y/texShapes.height);
+            rlTexCoord2f(shapeRect.x, shapeRect.y);
             rlVertex2f(center.x, center.y);
 
-            rlTexCoord2f(shapeRect.x/texShapes.width, (shapeRect.y + shapeRect.height)/texShapes.height);
+            rlTexCoord2f(shapeRect.x, shapeRect.y + shapeRect.height);
             rlVertex2f(center.x + cosf(centralAngle)*radius, center.y + sinf(centralAngle)*radius);
 
-            rlTexCoord2f((shapeRect.x + shapeRect.width)/texShapes.width, shapeRect.y/texShapes.height);
+            rlTexCoord2f(shapeRect.x + shapeRect.width, shapeRect.y);
             rlVertex2f(center.x + cosf(nextAngle)*radius, center.y + sinf(nextAngle)*radius);
 
-            rlTexCoord2f((shapeRect.x + shapeRect.width)/texShapes.width, (shapeRect.y + shapeRect.height)/texShapes.height);
+            rlTexCoord2f(shapeRect.x + shapeRect.width, shapeRect.y + shapeRect.height);
             rlVertex2f(center.x + cosf(centralAngle)*radius, center.y + sinf(centralAngle)*radius);
 
             centralAngle = nextAngle;
@@ -1596,7 +1615,7 @@ void DrawPolyLinesEx(Vector2 center, int sides, float radius, float rotation, fl
 
 #if SUPPORT_QUADS_DRAW_MODE
     rlSetTexture(GetShapesTexture().id);
-    Rectangle shapeRect = GetShapesTextureRectangle();
+    Rectangle shapeRect = GetShapesTextureUV();
 
     rlBegin(RL_QUADS);
         for (int i = 0; i < sides; i++)
@@ -1604,16 +1623,16 @@ void DrawPolyLinesEx(Vector2 center, int sides, float radius, float rotation, fl
             rlColor4ub(color.r, color.g, color.b, color.a);
             float nextAngle = centralAngle + exteriorAngle;
 
-            rlTexCoord2f(shapeRect.x/texShapes.width, (shapeRect.y + shapeRect.height)/texShapes.height);
+            rlTexCoord2f(shapeRect.x, shapeRect.y + shapeRect.height);
             rlVertex2f(center.x + cosf(centralAngle)*outerRadius, center.y + sinf(centralAngle)*outerRadius);
 
-            rlTexCoord2f(shapeRect.x/texShapes.width, shapeRect.y/texShapes.height);
+            rlTexCoord2f(shapeRect.x, shapeRect.y);
             rlVertex2f(center.x + cosf(centralAngle)*innerRadius, center.y + sinf(centralAngle)*innerRadius);
 
-            rlTexCoord2f((shapeRect.x + shapeRect.width)/texShapes.width, (shapeRect.y + shapeRect.height)/texShapes.height);
+            rlTexCoord2f(shapeRect.x + shapeRect.width, shapeRect.y + shapeRect.height);
             rlVertex2f(center.x + cosf(nextAngle)*innerRadius, center.y + sinf(nextAngle)*innerRadius);
 
-            rlTexCoord2f((shapeRect.x + shapeRect.width)/texShapes.width, shapeRect.y/texShapes.height);
+            rlTexCoord2f(shapeRect.x + shapeRect.width, shapeRect.y);
             rlVertex2f(center.x + cosf(nextAngle)*outerRadius, center.y + sinf(nextAngle)*outerRadius);
 
             centralAngle = nextAngle;
@@ -1704,7 +1723,7 @@ void DrawCircleSector(Vector2 center, float radius, float startAngle, float endA
 
 #if SUPPORT_QUADS_DRAW_MODE
     rlSetTexture(GetShapesTexture().id);
-    Rectangle shapeRect = GetShapesTextureRectangle();
+    Rectangle shapeRect = GetShapesTextureUV();
 
     rlBegin(RL_QUADS);
 
@@ -1713,16 +1732,16 @@ void DrawCircleSector(Vector2 center, float radius, float startAngle, float endA
         {
             rlColor4ub(color.r, color.g, color.b, color.a);
 
-            rlTexCoord2f(shapeRect.x/texShapes.width, shapeRect.y/texShapes.height);
+            rlTexCoord2f(shapeRect.x, shapeRect.y);
             rlVertex2f(center.x, center.y);
 
-            rlTexCoord2f((shapeRect.x + shapeRect.width)/texShapes.width, shapeRect.y/texShapes.height);
+            rlTexCoord2f(shapeRect.x + shapeRect.width, shapeRect.y);
             rlVertex2f(center.x + cosf(DEG2RAD*(angle + stepLength*2.0f))*radius, center.y + sinf(DEG2RAD*(angle + stepLength*2.0f))*radius);
 
-            rlTexCoord2f((shapeRect.x + shapeRect.width)/texShapes.width, (shapeRect.y + shapeRect.height)/texShapes.height);
+            rlTexCoord2f(shapeRect.x + shapeRect.width, shapeRect.y + shapeRect.height);
             rlVertex2f(center.x + cosf(DEG2RAD*(angle + stepLength))*radius, center.y + sinf(DEG2RAD*(angle + stepLength))*radius);
 
-            rlTexCoord2f(shapeRect.x/texShapes.width, (shapeRect.y + shapeRect.height)/texShapes.height);
+            rlTexCoord2f(shapeRect.x, shapeRect.y + shapeRect.height);
             rlVertex2f(center.x + cosf(DEG2RAD*angle)*radius, center.y + sinf(DEG2RAD*angle)*radius);
 
             angle += (stepLength*2.0f);
@@ -1733,16 +1752,16 @@ void DrawCircleSector(Vector2 center, float radius, float startAngle, float endA
         {
             rlColor4ub(color.r, color.g, color.b, color.a);
 
-            rlTexCoord2f(shapeRect.x/texShapes.width, shapeRect.y/texShapes.height);
+            rlTexCoord2f(shapeRect.x, shapeRect.y);
             rlVertex2f(center.x, center.y);
 
-            rlTexCoord2f((shapeRect.x + shapeRect.width)/texShapes.width, (shapeRect.y + shapeRect.height)/texShapes.height);
+            rlTexCoord2f(shapeRect.x + shapeRect.width, shapeRect.y + shapeRect.height);
             rlVertex2f(center.x + cosf(DEG2RAD*(angle + stepLength))*radius, center.y + sinf(DEG2RAD*(angle + stepLength))*radius);
 
-            rlTexCoord2f(shapeRect.x/texShapes.width, (shapeRect.y + shapeRect.height)/texShapes.height);
+            rlTexCoord2f(shapeRect.x, shapeRect.y + shapeRect.height);
             rlVertex2f(center.x + cosf(DEG2RAD*angle)*radius, center.y + sinf(DEG2RAD*angle)*radius);
 
-            rlTexCoord2f((shapeRect.x + shapeRect.width)/texShapes.width, shapeRect.y/texShapes.height);
+            rlTexCoord2f(shapeRect.x + shapeRect.width, shapeRect.y);
             rlVertex2f(center.x, center.y);
         }
 
@@ -2242,7 +2261,7 @@ void DrawCircleSectorLinesEx(Vector2 center, float radius, float startAngle, flo
 
 #if SUPPORT_QUADS_DRAW_MODE
     rlSetTexture(GetShapesTexture().id);
-    Rectangle shapeRect = GetShapesTextureRectangle();
+    Rectangle shapeRect = GetShapesTextureUV();
 
     rlBegin(RL_QUADS);
 
@@ -2251,16 +2270,16 @@ void DrawCircleSectorLinesEx(Vector2 center, float radius, float startAngle, flo
         // Draw the circle outline
         for (int i = 0; i < segments; i++)
         {
-            rlTexCoord2f(shapeRect.x/texShapes.width, (shapeRect.y + shapeRect.height)/texShapes.height);
+            rlTexCoord2f(shapeRect.x, shapeRect.y + shapeRect.height);
             rlVertex2f(center.x + cosf(DEG2RAD*angle)*outerRadius, center.y + sinf(DEG2RAD*angle)*outerRadius);
 
-            rlTexCoord2f(shapeRect.x/texShapes.width, shapeRect.y/texShapes.height);
+            rlTexCoord2f(shapeRect.x, shapeRect.y);
             rlVertex2f(center.x + cosf(DEG2RAD*angle)*innerRadius, center.y + sinf(DEG2RAD*angle)*innerRadius);
 
-            rlTexCoord2f((shapeRect.x + shapeRect.width)/texShapes.width, shapeRect.y/texShapes.height);
+            rlTexCoord2f(shapeRect.x + shapeRect.width, shapeRect.y);
             rlVertex2f(center.x + cosf(DEG2RAD*(angle + stepLength))*innerRadius, center.y + sinf(DEG2RAD*(angle + stepLength))*innerRadius);
 
-            rlTexCoord2f((shapeRect.x + shapeRect.width)/texShapes.width, (shapeRect.y + shapeRect.height)/texShapes.height);
+            rlTexCoord2f(shapeRect.x + shapeRect.width, shapeRect.y + shapeRect.height);
             rlVertex2f(center.x + cosf(DEG2RAD*(angle + stepLength))*outerRadius, center.y + sinf(DEG2RAD*(angle + stepLength))*outerRadius);
 
             angle += stepLength;
@@ -2269,29 +2288,29 @@ void DrawCircleSectorLinesEx(Vector2 center, float radius, float startAngle, flo
         // Draw the caps
         if (showCapLines)
         {
-            rlTexCoord2f(shapeRect.x/texShapes.width, (shapeRect.y + shapeRect.height)/texShapes.height);
+            rlTexCoord2f(shapeRect.x, shapeRect.y + shapeRect.height);
             rlVertex2f(center.x, center.y);
 
-            rlTexCoord2f(shapeRect.x/texShapes.width, shapeRect.y/texShapes.height);
+            rlTexCoord2f(shapeRect.x, shapeRect.y);
             rlVertex2f(c0.x, c0.y);
 
-            rlTexCoord2f((shapeRect.x + shapeRect.width)/texShapes.width, shapeRect.y/texShapes.height);
+            rlTexCoord2f(shapeRect.x + shapeRect.width, shapeRect.y);
             rlVertex2f(c1.x, c1.y);
 
-            rlTexCoord2f((shapeRect.x + shapeRect.width)/texShapes.width, (shapeRect.y + shapeRect.height)/texShapes.height);
+            rlTexCoord2f(shapeRect.x + shapeRect.width, shapeRect.y + shapeRect.height);
             rlVertex2f(c2.x, c2.y);
 
 
-            rlTexCoord2f(shapeRect.x/texShapes.width, (shapeRect.y + shapeRect.height)/texShapes.height);
+            rlTexCoord2f(shapeRect.x, shapeRect.y + shapeRect.height);
             rlVertex2f(center.x, center.y);
 
-            rlTexCoord2f(shapeRect.x/texShapes.width, shapeRect.y/texShapes.height);
+            rlTexCoord2f(shapeRect.x, shapeRect.y);
             rlVertex2f(c5.x, c5.y);
 
-            rlTexCoord2f((shapeRect.x + shapeRect.width)/texShapes.width, shapeRect.y/texShapes.height);
+            rlTexCoord2f(shapeRect.x + shapeRect.width, shapeRect.y);
             rlVertex2f(c4.x, c4.y);
 
-            rlTexCoord2f((shapeRect.x + shapeRect.width)/texShapes.width, (shapeRect.y + shapeRect.height)/texShapes.height);
+            rlTexCoord2f(shapeRect.x + shapeRect.width, shapeRect.y + shapeRect.height);
             rlVertex2f(c3.x, c3.y);
 
             // Some extra work may be needed when `thick` is positive
@@ -2305,29 +2324,29 @@ void DrawCircleSectorLinesEx(Vector2 center, float radius, float startAngle, flo
                     for (int i = 0; i < stepsBeforeC1/2; i++)
                     {
                         // Cap1
-                        rlTexCoord2f(shapeRect.x/texShapes.width, (shapeRect.y + shapeRect.height)/texShapes.height);
+                        rlTexCoord2f(shapeRect.x, shapeRect.y + shapeRect.height);
                         rlVertex2f(c1.x, c1.y);
 
-                        rlTexCoord2f(shapeRect.x/texShapes.width, shapeRect.y/texShapes.height);
+                        rlTexCoord2f(shapeRect.x, shapeRect.y);
                         rlVertex2f(center.x + cosf(DEG2RAD*(startAngle + (angle + stepLength*2.0f)))*innerRadius, center.y + sinf(DEG2RAD*(startAngle + (angle + stepLength*2.0f)))*innerRadius);
 
-                        rlTexCoord2f((shapeRect.x + shapeRect.width)/texShapes.width, shapeRect.y/texShapes.height);
+                        rlTexCoord2f(shapeRect.x + shapeRect.width, shapeRect.y);
                         rlVertex2f(center.x + cosf(DEG2RAD*(startAngle + (angle + stepLength)))*innerRadius, center.y + sinf(DEG2RAD*(startAngle + (angle + stepLength)))*innerRadius);
 
-                        rlTexCoord2f((shapeRect.x + shapeRect.width)/texShapes.width, (shapeRect.y + shapeRect.height)/texShapes.height);
+                        rlTexCoord2f(shapeRect.x + shapeRect.width, shapeRect.y + shapeRect.height);
                         rlVertex2f(center.x + cosf(DEG2RAD*(startAngle + angle))*innerRadius, center.y + sinf(DEG2RAD*(startAngle + angle))*innerRadius);
 
                         // Cap2
-                        rlTexCoord2f(shapeRect.x/texShapes.width, (shapeRect.y + shapeRect.height)/texShapes.height);
+                        rlTexCoord2f(shapeRect.x, shapeRect.y + shapeRect.height);
                         rlVertex2f(c4.x, c4.y);
 
-                        rlTexCoord2f(shapeRect.x/texShapes.width, shapeRect.y/texShapes.height);
+                        rlTexCoord2f(shapeRect.x, shapeRect.y);
                         rlVertex2f(center.x + cosf(DEG2RAD*(endAngle - angle))*innerRadius, center.y + sinf(DEG2RAD*(endAngle - angle))*innerRadius);
 
-                        rlTexCoord2f((shapeRect.x + shapeRect.width)/texShapes.width, shapeRect.y/texShapes.height);
+                        rlTexCoord2f(shapeRect.x + shapeRect.width, shapeRect.y);
                         rlVertex2f(center.x + cosf(DEG2RAD*(endAngle - (angle + stepLength)))*innerRadius, center.y + sinf(DEG2RAD*(endAngle - (angle + stepLength)))*innerRadius);
 
-                        rlTexCoord2f((shapeRect.x + shapeRect.width)/texShapes.width, (shapeRect.y + shapeRect.height)/texShapes.height);
+                        rlTexCoord2f(shapeRect.x + shapeRect.width, shapeRect.y + shapeRect.height);
                         rlVertex2f(center.x + cosf(DEG2RAD*(endAngle - (angle + stepLength*2.0f)))*innerRadius, center.y + sinf(DEG2RAD*(endAngle - (angle + stepLength*2.0f)))*innerRadius);
 
                         angle += stepLength*2.0f;
@@ -2337,29 +2356,29 @@ void DrawCircleSectorLinesEx(Vector2 center, float radius, float startAngle, flo
                     if ((stepsBeforeC1%2) == 1)
                     {
                         // Cap1
-                        rlTexCoord2f(shapeRect.x/texShapes.width, (shapeRect.y + shapeRect.height)/texShapes.height);
+                        rlTexCoord2f(shapeRect.x, shapeRect.y + shapeRect.height);
                         rlVertex2f(c1.x, c1.y);
 
-                        rlTexCoord2f(shapeRect.x/texShapes.width, shapeRect.y/texShapes.height);
+                        rlTexCoord2f(shapeRect.x, shapeRect.y);
                         rlVertex2f(c1.x, c1.y);
 
-                        rlTexCoord2f((shapeRect.x + shapeRect.width)/texShapes.width, shapeRect.y/texShapes.height);
+                        rlTexCoord2f(shapeRect.x + shapeRect.width, shapeRect.y);
                         rlVertex2f(center.x + cosf(DEG2RAD*(startAngle + (angle + stepLength)))*innerRadius, center.y + sinf(DEG2RAD*(startAngle + (angle + stepLength)))*innerRadius);
 
-                        rlTexCoord2f((shapeRect.x + shapeRect.width)/texShapes.width, (shapeRect.y + shapeRect.height)/texShapes.height);
+                        rlTexCoord2f(shapeRect.x + shapeRect.width, shapeRect.y + shapeRect.height);
                         rlVertex2f(center.x + cosf(DEG2RAD*(startAngle + angle))*innerRadius, center.y + sinf(DEG2RAD*(startAngle + angle))*innerRadius);
 
                         // Cap2
-                        rlTexCoord2f(shapeRect.x/texShapes.width, (shapeRect.y + shapeRect.height)/texShapes.height);
+                        rlTexCoord2f(shapeRect.x, shapeRect.y + shapeRect.height);
                         rlVertex2f(c4.x, c4.y);
 
-                        rlTexCoord2f(shapeRect.x/texShapes.width, shapeRect.y/texShapes.height);
+                        rlTexCoord2f(shapeRect.x, shapeRect.y);
                         rlVertex2f(c4.x, c4.y);
 
-                        rlTexCoord2f((shapeRect.x + shapeRect.width)/texShapes.width, shapeRect.y/texShapes.height);
+                        rlTexCoord2f(shapeRect.x + shapeRect.width, shapeRect.y);
                         rlVertex2f(center.x + cosf(DEG2RAD*(endAngle - angle))*innerRadius, center.y + sinf(DEG2RAD*(endAngle - angle))*innerRadius);
 
-                        rlTexCoord2f((shapeRect.x + shapeRect.width)/texShapes.width, (shapeRect.y + shapeRect.height)/texShapes.height);
+                        rlTexCoord2f(shapeRect.x + shapeRect.width, shapeRect.y + shapeRect.height);
                         rlVertex2f(center.x + cosf(DEG2RAD*(endAngle - (angle + stepLength)))*innerRadius, center.y + sinf(DEG2RAD*(endAngle - (angle + stepLength)))*innerRadius);
                     }
                 }
@@ -2372,45 +2391,45 @@ void DrawCircleSectorLinesEx(Vector2 center, float radius, float startAngle, flo
                     // No gap to fill
                     if (verticesBetweenC0andC3 == 0)
                     {
-                        rlTexCoord2f(shapeRect.x/texShapes.width, (shapeRect.y + shapeRect.height)/texShapes.height);
+                        rlTexCoord2f(shapeRect.x, shapeRect.y + shapeRect.height);
                         rlVertex2f(center.x, center.y);
 
-                        rlTexCoord2f(shapeRect.x/texShapes.width, shapeRect.y/texShapes.height);
+                        rlTexCoord2f(shapeRect.x, shapeRect.y);
                         rlVertex2f(center.x, center.y);
 
-                        rlTexCoord2f((shapeRect.x + shapeRect.width)/texShapes.width, shapeRect.y/texShapes.height);
+                        rlTexCoord2f(shapeRect.x + shapeRect.width, shapeRect.y);
                         rlVertex2f(c3.x, c3.y);
 
-                        rlTexCoord2f((shapeRect.x + shapeRect.width)/texShapes.width, (shapeRect.y + shapeRect.height)/texShapes.height);
+                        rlTexCoord2f(shapeRect.x + shapeRect.width, shapeRect.y + shapeRect.height);
                         rlVertex2f(c0.x, c0.y);
                     }
                     // There's a gap to fill
                     else
                     {
                         // Triangle touching C0
-                        rlTexCoord2f(shapeRect.x/texShapes.width, (shapeRect.y + shapeRect.height)/texShapes.height);
+                        rlTexCoord2f(shapeRect.x, shapeRect.y + shapeRect.height);
                         rlVertex2f(center.x, center.y);
 
-                        rlTexCoord2f(shapeRect.x/texShapes.width, shapeRect.y/texShapes.height);
+                        rlTexCoord2f(shapeRect.x, shapeRect.y);
                         rlVertex2f(center.x, center.y);
 
-                        rlTexCoord2f((shapeRect.x + shapeRect.width)/texShapes.width, shapeRect.y/texShapes.height);
+                        rlTexCoord2f(shapeRect.x + shapeRect.width, shapeRect.y);
                         rlVertex2f(center.x + cosf(DEG2RAD*(startAngle + stepLength*(float)(stepsBeforeC0 + 1)))*innerRadius, center.y + sinf(DEG2RAD*(startAngle + stepLength*(float)(stepsBeforeC0 + 1)))*innerRadius);
 
-                        rlTexCoord2f((shapeRect.x + shapeRect.width)/texShapes.width, (shapeRect.y + shapeRect.height)/texShapes.height);
+                        rlTexCoord2f(shapeRect.x + shapeRect.width, shapeRect.y + shapeRect.height);
                         rlVertex2f(c0.x, c0.y);
 
                         // Triangle touching C3
-                        rlTexCoord2f(shapeRect.x/texShapes.width, (shapeRect.y + shapeRect.height)/texShapes.height);
+                        rlTexCoord2f(shapeRect.x, shapeRect.y + shapeRect.height);
                         rlVertex2f(center.x, center.y);
 
-                        rlTexCoord2f(shapeRect.x/texShapes.width, shapeRect.y/texShapes.height);
+                        rlTexCoord2f(shapeRect.x, shapeRect.y);
                         rlVertex2f(center.x, center.y);
 
-                        rlTexCoord2f((shapeRect.x + shapeRect.width)/texShapes.width, shapeRect.y/texShapes.height);
+                        rlTexCoord2f(shapeRect.x + shapeRect.width, shapeRect.y);
                         rlVertex2f(c3.x, c3.y);
 
-                        rlTexCoord2f((shapeRect.x + shapeRect.width)/texShapes.width, (shapeRect.y + shapeRect.height)/texShapes.height);
+                        rlTexCoord2f(shapeRect.x + shapeRect.width, shapeRect.y + shapeRect.height);
                         rlVertex2f(center.x + cosf(DEG2RAD*(endAngle - stepLength*(float)(stepsBeforeC0 + 1)))*innerRadius, center.y + sinf(DEG2RAD*(endAngle - stepLength*(float)(stepsBeforeC0 + 1)))*innerRadius);
 
                         // Triangles between the previous two
@@ -2418,16 +2437,16 @@ void DrawCircleSectorLinesEx(Vector2 center, float radius, float startAngle, flo
                         angle = startAngle + stepLength*(stepsBeforeC0 + 1);
                         for (int i = 0; i < verticesBetweenC0andC3/2; i++)
                         {
-                            rlTexCoord2f(shapeRect.x/texShapes.width, (shapeRect.y + shapeRect.height)/texShapes.height);
+                            rlTexCoord2f(shapeRect.x, shapeRect.y + shapeRect.height);
                             rlVertex2f(center.x, center.y);
 
-                            rlTexCoord2f(shapeRect.x/texShapes.width, shapeRect.y/texShapes.height);
+                            rlTexCoord2f(shapeRect.x, shapeRect.y);
                             rlVertex2f(center.x + cosf(DEG2RAD*(angle + stepLength*2.0f))*innerRadius, center.y + sinf(DEG2RAD*(angle + stepLength*2.0f))*innerRadius);
 
-                            rlTexCoord2f((shapeRect.x + shapeRect.width)/texShapes.width, shapeRect.y/texShapes.height);
+                            rlTexCoord2f(shapeRect.x + shapeRect.width, shapeRect.y);
                             rlVertex2f(center.x + cosf(DEG2RAD*(angle + stepLength))*innerRadius, center.y + sinf(DEG2RAD*(angle + stepLength))*innerRadius);
 
-                            rlTexCoord2f((shapeRect.x + shapeRect.width)/texShapes.width, (shapeRect.y + shapeRect.height)/texShapes.height);
+                            rlTexCoord2f(shapeRect.x + shapeRect.width, shapeRect.y + shapeRect.height);
                             rlVertex2f(center.x + cosf(DEG2RAD*angle)*innerRadius, center.y + sinf(DEG2RAD*angle)*innerRadius);
 
                             angle += stepLength*2.0f;
@@ -2435,16 +2454,16 @@ void DrawCircleSectorLinesEx(Vector2 center, float radius, float startAngle, flo
 
                         if ((verticesBetweenC0andC3%2) == 1)
                         {
-                            rlTexCoord2f(shapeRect.x/texShapes.width, (shapeRect.y + shapeRect.height)/texShapes.height);
+                            rlTexCoord2f(shapeRect.x, shapeRect.y + shapeRect.height);
                             rlVertex2f(center.x, center.y);
 
-                            rlTexCoord2f(shapeRect.x/texShapes.width, shapeRect.y/texShapes.height);
+                            rlTexCoord2f(shapeRect.x, shapeRect.y);
                             rlVertex2f(center.x, center.y);
 
-                            rlTexCoord2f((shapeRect.x + shapeRect.width)/texShapes.width, shapeRect.y/texShapes.height);
+                            rlTexCoord2f(shapeRect.x + shapeRect.width, shapeRect.y);
                             rlVertex2f(center.x + cosf(DEG2RAD*(angle + stepLength))*innerRadius, center.y + sinf(DEG2RAD*(angle + stepLength))*innerRadius);
 
-                            rlTexCoord2f((shapeRect.x + shapeRect.width)/texShapes.width, (shapeRect.y + shapeRect.height)/texShapes.height);
+                            rlTexCoord2f(shapeRect.x + shapeRect.width, shapeRect.y + shapeRect.height);
                             rlVertex2f(center.x + cosf(DEG2RAD*angle)*innerRadius, center.y + sinf(DEG2RAD*angle)*innerRadius);
                         }
                     }
@@ -2658,7 +2677,7 @@ void DrawEllipseLinesEx(Vector2 center, float radiusH, float radiusV, float thic
 
 #if SUPPORT_QUADS_DRAW_MODE
     rlSetTexture(GetShapesTexture().id);
-    Rectangle shapeRect = GetShapesTextureRectangle();
+    Rectangle shapeRect = GetShapesTextureUV();
 
     rlBegin(RL_QUADS);
 
@@ -2666,16 +2685,16 @@ void DrawEllipseLinesEx(Vector2 center, float radiusH, float radiusV, float thic
 
         for (int i = 0; i < 360; i += 10)
         {
-            rlTexCoord2f(shapeRect.x/texShapes.width, shapeRect.y/texShapes.height);
+            rlTexCoord2f(shapeRect.x, shapeRect.y);
             rlVertex2f(center.x + cosf(DEG2RAD*i)*innerRadiusH, center.y + sinf(DEG2RAD*i)*innerRadiusV);
 
-            rlTexCoord2f(shapeRect.x/texShapes.width, (shapeRect.y + shapeRect.height)/texShapes.height);
+            rlTexCoord2f(shapeRect.x, shapeRect.y + shapeRect.height);
             rlVertex2f(center.x + cosf(DEG2RAD*(i + 10))*innerRadiusH, center.y + sinf(DEG2RAD*(i + 10))*innerRadiusV);
 
-            rlTexCoord2f((shapeRect.x + shapeRect.width)/texShapes.width, (shapeRect.y + shapeRect.height)/texShapes.height);
+            rlTexCoord2f(shapeRect.x + shapeRect.width, shapeRect.y + shapeRect.height);
             rlVertex2f(center.x + cosf(DEG2RAD*(i + 10))*outerRadiusH, center.y + sinf(DEG2RAD*(i + 10))*outerRadiusV);
 
-            rlTexCoord2f((shapeRect.x + shapeRect.width)/texShapes.width, shapeRect.y/texShapes.height);
+            rlTexCoord2f(shapeRect.x + shapeRect.width, shapeRect.y);
             rlVertex2f(center.x + cosf(DEG2RAD*i)*outerRadiusH, center.y + sinf(DEG2RAD*i)*outerRadiusV);
         }
     rlEnd();
@@ -2750,23 +2769,23 @@ void DrawRing(Vector2 center, float innerRadius, float outerRadius, float startA
 
 #if SUPPORT_QUADS_DRAW_MODE
     rlSetTexture(GetShapesTexture().id);
-    Rectangle shapeRect = GetShapesTextureRectangle();
+    Rectangle shapeRect = GetShapesTextureUV();
 
     rlBegin(RL_QUADS);
         for (int i = 0; i < segments; i++)
         {
             rlColor4ub(color.r, color.g, color.b, color.a);
 
-            rlTexCoord2f(shapeRect.x/texShapes.width, (shapeRect.y + shapeRect.height)/texShapes.height);
+            rlTexCoord2f(shapeRect.x, shapeRect.y + shapeRect.height);
             rlVertex2f(center.x + cosf(DEG2RAD*angle)*outerRadius, center.y + sinf(DEG2RAD*angle)*outerRadius);
 
-            rlTexCoord2f(shapeRect.x/texShapes.width, shapeRect.y/texShapes.height);
+            rlTexCoord2f(shapeRect.x, shapeRect.y);
             rlVertex2f(center.x + cosf(DEG2RAD*angle)*innerRadius, center.y + sinf(DEG2RAD*angle)*innerRadius);
 
-            rlTexCoord2f((shapeRect.x + shapeRect.width)/texShapes.width, shapeRect.y/texShapes.height);
+            rlTexCoord2f(shapeRect.x + shapeRect.width, shapeRect.y);
             rlVertex2f(center.x + cosf(DEG2RAD*(angle + stepLength))*innerRadius, center.y + sinf(DEG2RAD*(angle + stepLength))*innerRadius);
 
-            rlTexCoord2f((shapeRect.x + shapeRect.width)/texShapes.width, (shapeRect.y + shapeRect.height)/texShapes.height);
+            rlTexCoord2f(shapeRect.x + shapeRect.width, shapeRect.y + shapeRect.height);
             rlVertex2f(center.x + cosf(DEG2RAD*(angle + stepLength))*outerRadius, center.y + sinf(DEG2RAD*(angle + stepLength))*outerRadius);
 
             angle += stepLength;
@@ -3162,7 +3181,7 @@ void DrawRingLinesEx(Vector2 center, float innerRadius, float outerRadius, float
 
 #if SUPPORT_QUADS_DRAW_MODE
     rlSetTexture(GetShapesTexture().id);
-    Rectangle shapeRect = GetShapesTextureRectangle();
+    Rectangle shapeRect = GetShapesTextureUV();
 
     rlBegin(RL_QUADS);
 
@@ -3171,29 +3190,29 @@ void DrawRingLinesEx(Vector2 center, float innerRadius, float outerRadius, float
         for (int i = 0; i < segments; i++)
         {
             // `innerRadius` outline
-            rlTexCoord2f(shapeRect.x/texShapes.width, (shapeRect.y + shapeRect.height)/texShapes.height);
+            rlTexCoord2f(shapeRect.x, shapeRect.y + shapeRect.height);
             rlVertex2f(center.x + cosf(DEG2RAD*angle)*outerInnerRadius, center.y + sinf(DEG2RAD*angle)*outerInnerRadius);
 
-            rlTexCoord2f(shapeRect.x/texShapes.width, shapeRect.y/texShapes.height);
+            rlTexCoord2f(shapeRect.x, shapeRect.y);
             rlVertex2f(center.x + cosf(DEG2RAD*angle)*innerInnerRadius, center.y + sinf(DEG2RAD*angle)*innerInnerRadius);
 
-            rlTexCoord2f((shapeRect.x + shapeRect.width)/texShapes.width, shapeRect.y/texShapes.height);
+            rlTexCoord2f(shapeRect.x + shapeRect.width, shapeRect.y);
             rlVertex2f(center.x + cosf(DEG2RAD*(angle + stepLength))*innerInnerRadius, center.y + sinf(DEG2RAD*(angle + stepLength))*innerInnerRadius);
 
-            rlTexCoord2f((shapeRect.x + shapeRect.width)/texShapes.width, (shapeRect.y + shapeRect.height)/texShapes.height);
+            rlTexCoord2f(shapeRect.x + shapeRect.width, shapeRect.y + shapeRect.height);
             rlVertex2f(center.x + cosf(DEG2RAD*(angle + stepLength))*outerInnerRadius, center.y + sinf(DEG2RAD*(angle + stepLength))*outerInnerRadius);
 
             // `outerRadius` outline
-            rlTexCoord2f(shapeRect.x/texShapes.width, (shapeRect.y + shapeRect.height)/texShapes.height);
+            rlTexCoord2f(shapeRect.x, shapeRect.y + shapeRect.height);
             rlVertex2f(center.x + cosf(DEG2RAD*angle)*outerOuterRadius, center.y + sinf(DEG2RAD*angle)*outerOuterRadius);
 
-            rlTexCoord2f(shapeRect.x/texShapes.width, shapeRect.y/texShapes.height);
+            rlTexCoord2f(shapeRect.x, shapeRect.y);
             rlVertex2f(center.x + cosf(DEG2RAD*angle)*innerOuterRadius, center.y + sinf(DEG2RAD*angle)*innerOuterRadius);
 
-            rlTexCoord2f((shapeRect.x + shapeRect.width)/texShapes.width, shapeRect.y/texShapes.height);
+            rlTexCoord2f(shapeRect.x + shapeRect.width, shapeRect.y);
             rlVertex2f(center.x + cosf(DEG2RAD*(angle + stepLength))*innerOuterRadius, center.y + sinf(DEG2RAD*(angle + stepLength))*innerOuterRadius);
 
-            rlTexCoord2f((shapeRect.x + shapeRect.width)/texShapes.width, (shapeRect.y + shapeRect.height)/texShapes.height);
+            rlTexCoord2f(shapeRect.x + shapeRect.width, shapeRect.y + shapeRect.height);
             rlVertex2f(center.x + cosf(DEG2RAD*(angle + stepLength))*outerOuterRadius, center.y + sinf(DEG2RAD*(angle + stepLength))*outerOuterRadius);
 
             angle += stepLength;
@@ -3208,29 +3227,29 @@ void DrawRingLinesEx(Vector2 center, float innerRadius, float outerRadius, float
                 for (int i = 0; i < stepsBeforeOuter; i++)
                 {
                     // Cap 1
-                    rlTexCoord2f(shapeRect.x/texShapes.width, (shapeRect.y + shapeRect.height)/texShapes.height);
+                    rlTexCoord2f(shapeRect.x, shapeRect.y + shapeRect.height);
                     rlVertex2f(center.x + cosf(DEG2RAD*(startAngle + angle))*outerInnerRadius, center.y + sinf(DEG2RAD*(startAngle + angle))*outerInnerRadius);
 
-                    rlTexCoord2f(shapeRect.x/texShapes.width, shapeRect.y/texShapes.height);
+                    rlTexCoord2f(shapeRect.x, shapeRect.y);
                     rlVertex2f(center.x + cosf(DEG2RAD*(startAngle + angle + stepLength))*outerInnerRadius, center.y + sinf(DEG2RAD*(startAngle + angle + stepLength))*outerInnerRadius);
 
-                    rlTexCoord2f((shapeRect.x + shapeRect.width)/texShapes.width, shapeRect.y/texShapes.height);
+                    rlTexCoord2f(shapeRect.x + shapeRect.width, shapeRect.y);
                     rlVertex2f(center.x + cosf(DEG2RAD*(startAngle + angle + stepLength))*innerOuterRadius, center.y + sinf(DEG2RAD*(startAngle + angle + stepLength))*innerOuterRadius);
 
-                    rlTexCoord2f((shapeRect.x + shapeRect.width)/texShapes.width, (shapeRect.y + shapeRect.height)/texShapes.height);
+                    rlTexCoord2f(shapeRect.x + shapeRect.width, shapeRect.y + shapeRect.height);
                     rlVertex2f(center.x + cosf(DEG2RAD*(startAngle + angle))*innerOuterRadius, center.y + sinf(DEG2RAD*(startAngle + angle))*innerOuterRadius);
 
                     // Cap 2
-                    rlTexCoord2f(shapeRect.x/texShapes.width, (shapeRect.y + shapeRect.height)/texShapes.height);
+                    rlTexCoord2f(shapeRect.x, shapeRect.y + shapeRect.height);
                     rlVertex2f(center.x + cosf(DEG2RAD*(endAngle - angle))*outerInnerRadius, center.y + sinf(DEG2RAD*(endAngle - angle))*outerInnerRadius);
 
-                    rlTexCoord2f(shapeRect.x/texShapes.width, shapeRect.y/texShapes.height);
+                    rlTexCoord2f(shapeRect.x, shapeRect.y);
                     rlVertex2f(center.x + cosf(DEG2RAD*(endAngle - angle))*innerOuterRadius, center.y + sinf(DEG2RAD*(endAngle - angle))*innerOuterRadius);
 
-                    rlTexCoord2f((shapeRect.x + shapeRect.width)/texShapes.width, shapeRect.y/texShapes.height);
+                    rlTexCoord2f(shapeRect.x + shapeRect.width, shapeRect.y);
                     rlVertex2f(center.x + cosf(DEG2RAD*(endAngle - angle - stepLength))*innerOuterRadius, center.y + sinf(DEG2RAD*(endAngle - angle - stepLength))*innerOuterRadius);
 
-                    rlTexCoord2f((shapeRect.x + shapeRect.width)/texShapes.width, (shapeRect.y + shapeRect.height)/texShapes.height);
+                    rlTexCoord2f(shapeRect.x + shapeRect.width, shapeRect.y + shapeRect.height);
                     rlVertex2f(center.x + cosf(DEG2RAD*(endAngle - angle - stepLength))*outerInnerRadius, center.y + sinf(DEG2RAD*(endAngle - angle - stepLength))*outerInnerRadius);
 
                     angle += stepLength;
@@ -3262,29 +3281,29 @@ void DrawRingLinesEx(Vector2 center, float innerRadius, float outerRadius, float
                 for (int i = 0; i < stepsCount/2; i++)
                 {
                     // Cap 1
-                    rlTexCoord2f(shapeRect.x/texShapes.width, (shapeRect.y + shapeRect.height)/texShapes.height);
+                    rlTexCoord2f(shapeRect.x, shapeRect.y + shapeRect.height);
                     rlVertex2f(cap1OuterVertexBeforeEnd.x, cap1OuterVertexBeforeEnd.y);
 
-                    rlTexCoord2f(shapeRect.x/texShapes.width, shapeRect.y/texShapes.height);
+                    rlTexCoord2f(shapeRect.x, shapeRect.y);
                     rlVertex2f(center.x + cosf(DEG2RAD*(startAngle + angle))*outerInnerRadius, center.y + sinf(DEG2RAD*(startAngle + angle))*outerInnerRadius);
 
-                    rlTexCoord2f((shapeRect.x + shapeRect.width)/texShapes.width, shapeRect.y/texShapes.height);
+                    rlTexCoord2f(shapeRect.x + shapeRect.width, shapeRect.y);
                     rlVertex2f(center.x + cosf(DEG2RAD*(startAngle + angle + stepLength))*outerInnerRadius, center.y + sinf(DEG2RAD*(startAngle + angle + stepLength))*outerInnerRadius);
 
-                    rlTexCoord2f((shapeRect.x + shapeRect.width)/texShapes.width, (shapeRect.y + shapeRect.height)/texShapes.height);
+                    rlTexCoord2f(shapeRect.x + shapeRect.width, shapeRect.y + shapeRect.height);
                     rlVertex2f(center.x + cosf(DEG2RAD*(startAngle + angle + stepLength*2.0f))*outerInnerRadius, center.y + sinf(DEG2RAD*(startAngle + angle + stepLength*2.0f))*outerInnerRadius);
 
                     // Cap 2
-                    rlTexCoord2f(shapeRect.x/texShapes.width, (shapeRect.y + shapeRect.height)/texShapes.height);
+                    rlTexCoord2f(shapeRect.x, shapeRect.y + shapeRect.height);
                     rlVertex2f(cap2OuterVertexBeforeEnd.x, cap2OuterVertexBeforeEnd.y);
 
-                    rlTexCoord2f(shapeRect.x/texShapes.width, shapeRect.y/texShapes.height);
+                    rlTexCoord2f(shapeRect.x, shapeRect.y);
                     rlVertex2f(center.x + cosf(DEG2RAD*(endAngle - angle - stepLength*2.0f))*outerInnerRadius, center.y + sinf(DEG2RAD*(endAngle - angle - stepLength*2.0f))*outerInnerRadius);
 
-                    rlTexCoord2f((shapeRect.x + shapeRect.width)/texShapes.width, shapeRect.y/texShapes.height);
+                    rlTexCoord2f(shapeRect.x + shapeRect.width, shapeRect.y);
                     rlVertex2f(center.x + cosf(DEG2RAD*(endAngle - angle - stepLength))*outerInnerRadius, center.y + sinf(DEG2RAD*(endAngle - angle - stepLength))*outerInnerRadius);
 
-                    rlTexCoord2f((shapeRect.x + shapeRect.width)/texShapes.width, (shapeRect.y + shapeRect.height)/texShapes.height);
+                    rlTexCoord2f(shapeRect.x + shapeRect.width, shapeRect.y + shapeRect.height);
                     rlVertex2f(center.x + cosf(DEG2RAD*(endAngle - angle))*outerInnerRadius, center.y + sinf(DEG2RAD*(endAngle - angle))*outerInnerRadius);
 
                     angle += stepLength*2.0f;
@@ -3294,29 +3313,29 @@ void DrawRingLinesEx(Vector2 center, float innerRadius, float outerRadius, float
                 if ((stepsCount%2) == 1)
                 {
                     // Cap 1
-                    rlTexCoord2f(shapeRect.x/texShapes.width, (shapeRect.y + shapeRect.height)/texShapes.height);
+                    rlTexCoord2f(shapeRect.x, shapeRect.y + shapeRect.height);
                     rlVertex2f(cap1OuterVertexBeforeEnd.x, cap1OuterVertexBeforeEnd.y);
 
-                    rlTexCoord2f(shapeRect.x/texShapes.width, shapeRect.y/texShapes.height);
+                    rlTexCoord2f(shapeRect.x, shapeRect.y);
                     rlVertex2f(cap1OuterVertexBeforeEnd.x, cap1OuterVertexBeforeEnd.y);
 
-                    rlTexCoord2f((shapeRect.x + shapeRect.width)/texShapes.width, shapeRect.y/texShapes.height);
+                    rlTexCoord2f(shapeRect.x + shapeRect.width, shapeRect.y);
                     rlVertex2f(center.x + cosf(DEG2RAD*(startAngle + angle))*outerInnerRadius, center.y + sinf(DEG2RAD*(startAngle + angle))*outerInnerRadius);
 
-                    rlTexCoord2f((shapeRect.x + shapeRect.width)/texShapes.width, (shapeRect.y + shapeRect.height)/texShapes.height);
+                    rlTexCoord2f(shapeRect.x + shapeRect.width, shapeRect.y + shapeRect.height);
                     rlVertex2f(center.x + cosf(DEG2RAD*(startAngle + angle + stepLength))*outerInnerRadius, center.y + sinf(DEG2RAD*(startAngle + angle + stepLength))*outerInnerRadius);
 
                     // Cap 2
-                    rlTexCoord2f(shapeRect.x/texShapes.width, (shapeRect.y + shapeRect.height)/texShapes.height);
+                    rlTexCoord2f(shapeRect.x, shapeRect.y + shapeRect.height);
                     rlVertex2f(cap2OuterVertexBeforeEnd.x, cap2OuterVertexBeforeEnd.y);
 
-                    rlTexCoord2f(shapeRect.x/texShapes.width, shapeRect.y/texShapes.height);
+                    rlTexCoord2f(shapeRect.x, shapeRect.y);
                     rlVertex2f(cap2OuterVertexBeforeEnd.x, cap2OuterVertexBeforeEnd.y);
 
-                    rlTexCoord2f((shapeRect.x + shapeRect.width)/texShapes.width, shapeRect.y/texShapes.height);
+                    rlTexCoord2f(shapeRect.x + shapeRect.width, shapeRect.y);
                     rlVertex2f(center.x + cosf(DEG2RAD*(endAngle - angle - stepLength))*outerInnerRadius, center.y + sinf(DEG2RAD*(endAngle - angle - stepLength))*outerInnerRadius);
 
-                    rlTexCoord2f((shapeRect.x + shapeRect.width)/texShapes.width, (shapeRect.y + shapeRect.height)/texShapes.height);
+                    rlTexCoord2f(shapeRect.x + shapeRect.width, shapeRect.y + shapeRect.height);
                     rlVertex2f(center.x + cosf(DEG2RAD*(endAngle - angle))*outerInnerRadius, center.y + sinf(DEG2RAD*(endAngle - angle))*outerInnerRadius);
 
                     angle += stepLength;
@@ -3350,29 +3369,29 @@ void DrawRingLinesEx(Vector2 center, float innerRadius, float outerRadius, float
                         Vector2 middleInnerVertex = { center.x + cosf(DEG2RAD*(startAngle + angle))*outerInnerRadius, center.y + sinf(DEG2RAD*(startAngle + angle))*outerInnerRadius };
 
                         // Cap 1
-                        rlTexCoord2f(shapeRect.x/texShapes.width, (shapeRect.y + shapeRect.height)/texShapes.height);
+                        rlTexCoord2f(shapeRect.x, shapeRect.y + shapeRect.height);
                         rlVertex2f(intersection.x, intersection.y);
 
-                        rlTexCoord2f(shapeRect.x/texShapes.width, shapeRect.y/texShapes.height);
+                        rlTexCoord2f(shapeRect.x, shapeRect.y);
                         rlVertex2f(cap1OuterVertexEnd.x, cap1OuterVertexEnd.y);
 
-                        rlTexCoord2f((shapeRect.x + shapeRect.width)/texShapes.width, shapeRect.y/texShapes.height);
+                        rlTexCoord2f(shapeRect.x + shapeRect.width, shapeRect.y);
                         rlVertex2f(cap1OuterVertexBeforeEnd.x, cap1OuterVertexBeforeEnd.y);
 
-                        rlTexCoord2f((shapeRect.x + shapeRect.width)/texShapes.width, (shapeRect.y + shapeRect.height)/texShapes.height);
+                        rlTexCoord2f(shapeRect.x + shapeRect.width, shapeRect.y + shapeRect.height);
                         rlVertex2f(middleInnerVertex.x, middleInnerVertex.y);
 
                         // Cap 2
-                        rlTexCoord2f(shapeRect.x/texShapes.width, (shapeRect.y + shapeRect.height)/texShapes.height);
+                        rlTexCoord2f(shapeRect.x, shapeRect.y + shapeRect.height);
                         rlVertex2f(intersection.x, intersection.y);
 
-                        rlTexCoord2f(shapeRect.x/texShapes.width, shapeRect.y/texShapes.height);
+                        rlTexCoord2f(shapeRect.x, shapeRect.y);
                         rlVertex2f(middleInnerVertex.x, middleInnerVertex.y);
 
-                        rlTexCoord2f((shapeRect.x + shapeRect.width)/texShapes.width, shapeRect.y/texShapes.height);
+                        rlTexCoord2f(shapeRect.x + shapeRect.width, shapeRect.y);
                         rlVertex2f(cap2OuterVertexBeforeEnd.x, cap2OuterVertexBeforeEnd.y);
 
-                        rlTexCoord2f((shapeRect.x + shapeRect.width)/texShapes.width, (shapeRect.y + shapeRect.height)/texShapes.height);
+                        rlTexCoord2f(shapeRect.x + shapeRect.width, shapeRect.y + shapeRect.height);
                         rlVertex2f(cap2OuterVertexEnd.x, cap2OuterVertexEnd.y);
                     }
                     else
@@ -3383,71 +3402,71 @@ void DrawRingLinesEx(Vector2 center, float innerRadius, float outerRadius, float
                         Vector2 middleInnerVertex2 = { center.x + cosf(DEG2RAD*(endAngle - angle))*outerInnerRadius, center.y + sinf(DEG2RAD*(endAngle - angle))*outerInnerRadius };
 
                         // Cap 1
-                        rlTexCoord2f(shapeRect.x/texShapes.width, (shapeRect.y + shapeRect.height)/texShapes.height);
+                        rlTexCoord2f(shapeRect.x, shapeRect.y + shapeRect.height);
                         rlVertex2f(intersection.x, intersection.y);
 
-                        rlTexCoord2f(shapeRect.x/texShapes.width, shapeRect.y/texShapes.height);
+                        rlTexCoord2f(shapeRect.x, shapeRect.y);
                         rlVertex2f(cap1OuterVertexEnd.x, cap1OuterVertexEnd.y);
 
-                        rlTexCoord2f((shapeRect.x + shapeRect.width)/texShapes.width, shapeRect.y/texShapes.height);
+                        rlTexCoord2f(shapeRect.x + shapeRect.width, shapeRect.y);
                         rlVertex2f(cap1OuterVertexBeforeEnd.x, cap1OuterVertexBeforeEnd.y);
 
-                        rlTexCoord2f((shapeRect.x + shapeRect.width)/texShapes.width, (shapeRect.y + shapeRect.height)/texShapes.height);
+                        rlTexCoord2f(shapeRect.x + shapeRect.width, shapeRect.y + shapeRect.height);
                         rlVertex2f(middleInnerVertex1.x, middleInnerVertex1.y);
 
                         // Cap 2
-                        rlTexCoord2f(shapeRect.x/texShapes.width, (shapeRect.y + shapeRect.height)/texShapes.height);
+                        rlTexCoord2f(shapeRect.x, shapeRect.y + shapeRect.height);
                         rlVertex2f(intersection.x, intersection.y);
 
-                        rlTexCoord2f(shapeRect.x/texShapes.width, shapeRect.y/texShapes.height);
+                        rlTexCoord2f(shapeRect.x, shapeRect.y);
                         rlVertex2f(middleInnerVertex2.x, middleInnerVertex2.y);
 
-                        rlTexCoord2f((shapeRect.x + shapeRect.width)/texShapes.width, shapeRect.y/texShapes.height);
+                        rlTexCoord2f(shapeRect.x + shapeRect.width, shapeRect.y);
                         rlVertex2f(cap2OuterVertexBeforeEnd.x, cap2OuterVertexBeforeEnd.y);
 
-                        rlTexCoord2f((shapeRect.x + shapeRect.width)/texShapes.width, (shapeRect.y + shapeRect.height)/texShapes.height);
+                        rlTexCoord2f(shapeRect.x + shapeRect.width, shapeRect.y + shapeRect.height);
                         rlVertex2f(cap2OuterVertexEnd.x, cap2OuterVertexEnd.y);
 
                         // Triangle between the caps
-                        rlTexCoord2f(shapeRect.x/texShapes.width, (shapeRect.y + shapeRect.height)/texShapes.height);
+                        rlTexCoord2f(shapeRect.x, shapeRect.y + shapeRect.height);
                         rlVertex2f(intersection.x, intersection.y);
 
-                        rlTexCoord2f(shapeRect.x/texShapes.width, shapeRect.y/texShapes.height);
+                        rlTexCoord2f(shapeRect.x, shapeRect.y);
                         rlVertex2f(intersection.x, intersection.y);
 
-                        rlTexCoord2f((shapeRect.x + shapeRect.width)/texShapes.width, shapeRect.y/texShapes.height);
+                        rlTexCoord2f(shapeRect.x + shapeRect.width, shapeRect.y);
                         rlVertex2f(middleInnerVertex1.x, middleInnerVertex1.y);
 
-                        rlTexCoord2f((shapeRect.x + shapeRect.width)/texShapes.width, (shapeRect.y + shapeRect.height)/texShapes.height);
+                        rlTexCoord2f(shapeRect.x + shapeRect.width, shapeRect.y + shapeRect.height);
                         rlVertex2f(middleInnerVertex2.x, middleInnerVertex2.y);
                     }
                 }
                 else
                 {
                     // Cap 1
-                    rlTexCoord2f(shapeRect.x/texShapes.width, (shapeRect.y + shapeRect.height)/texShapes.height);
+                    rlTexCoord2f(shapeRect.x, shapeRect.y + shapeRect.height);
                     rlVertex2f(cap1OuterVertexBeforeEnd.x, cap1OuterVertexBeforeEnd.y);
 
-                    rlTexCoord2f(shapeRect.x/texShapes.width, shapeRect.y/texShapes.height);
+                    rlTexCoord2f(shapeRect.x, shapeRect.y);
                     rlVertex2f(cap1InnerVertexBeforeEnd.x, cap1InnerVertexBeforeEnd.y);
 
-                    rlTexCoord2f((shapeRect.x + shapeRect.width)/texShapes.width, shapeRect.y/texShapes.height);
+                    rlTexCoord2f(shapeRect.x + shapeRect.width, shapeRect.y);
                     rlVertex2f(cap1InnerVertexEnd.x, cap1InnerVertexEnd.y);
 
-                    rlTexCoord2f((shapeRect.x + shapeRect.width)/texShapes.width, (shapeRect.y + shapeRect.height)/texShapes.height);
+                    rlTexCoord2f(shapeRect.x + shapeRect.width, shapeRect.y + shapeRect.height);
                     rlVertex2f(cap1OuterVertexEnd.x, cap1OuterVertexEnd.y);
 
                     // Cap 2
-                    rlTexCoord2f(shapeRect.x/texShapes.width, (shapeRect.y + shapeRect.height)/texShapes.height);
+                    rlTexCoord2f(shapeRect.x, shapeRect.y + shapeRect.height);
                     rlVertex2f(cap2OuterVertexBeforeEnd.x, cap2OuterVertexBeforeEnd.y);
 
-                    rlTexCoord2f(shapeRect.x/texShapes.width, shapeRect.y/texShapes.height);
+                    rlTexCoord2f(shapeRect.x, shapeRect.y);
                     rlVertex2f(cap2OuterVertexEnd.x, cap2OuterVertexEnd.y);
 
-                    rlTexCoord2f((shapeRect.x + shapeRect.width)/texShapes.width, shapeRect.y/texShapes.height);
+                    rlTexCoord2f(shapeRect.x + shapeRect.width, shapeRect.y);
                     rlVertex2f(cap2InnerVertexEnd.x, cap2InnerVertexEnd.y);
 
-                    rlTexCoord2f((shapeRect.x + shapeRect.width)/texShapes.width, (shapeRect.y + shapeRect.height)/texShapes.height);
+                    rlTexCoord2f(shapeRect.x + shapeRect.width, shapeRect.y + shapeRect.height);
                     rlVertex2f(cap2InnerVertexBeforeEnd.x, cap2InnerVertexBeforeEnd.y);
                 }
             }
@@ -3457,60 +3476,60 @@ void DrawRingLinesEx(Vector2 center, float innerRadius, float outerRadius, float
                 Vector2 cap1FirstInnerVertex = { center.x + cosf(DEG2RAD*startAngle)*innerInnerRadius, center.y + sinf(DEG2RAD*startAngle)*innerInnerRadius };
                 Vector2 cap1FirstOuterVertex = { center.x + cosf(DEG2RAD*startAngle)*outerOuterRadius, center.y + sinf(DEG2RAD*startAngle)*outerOuterRadius };
 
-                rlTexCoord2f(shapeRect.x/texShapes.width, (shapeRect.y + shapeRect.height)/texShapes.height);
+                rlTexCoord2f(shapeRect.x, shapeRect.y + shapeRect.height);
                 rlVertex2f(cap1FirstInnerVertex.x, cap1FirstInnerVertex.y);
 
-                rlTexCoord2f(shapeRect.x/texShapes.width, shapeRect.y/texShapes.height);
+                rlTexCoord2f(shapeRect.x, shapeRect.y);
                 rlVertex2f(cap1FirstOuterVertex.x, cap1FirstOuterVertex.y);
 
-                rlTexCoord2f((shapeRect.x + shapeRect.width)/texShapes.width, shapeRect.y/texShapes.height);
+                rlTexCoord2f(shapeRect.x + shapeRect.width, shapeRect.y);
                 rlVertex2f(cap1SecondOuterVertex.x, cap1SecondOuterVertex.y);
 
-                rlTexCoord2f((shapeRect.x + shapeRect.width)/texShapes.width, (shapeRect.y + shapeRect.height)/texShapes.height);
+                rlTexCoord2f(shapeRect.x + shapeRect.width, shapeRect.y + shapeRect.height);
                 rlVertex2f(cap1SecondInnerVertex.x, cap1SecondInnerVertex.y);
 
                 // Cap 2
                 Vector2 cap2FirstInnerVertex = { center.x + cosf(DEG2RAD*endAngle)*innerInnerRadius, center.y + sinf(DEG2RAD*endAngle)*innerInnerRadius };
                 Vector2 cap2FirstOuterVertex = { center.x + cosf(DEG2RAD*endAngle)*outerOuterRadius, center.y + sinf(DEG2RAD*endAngle)*outerOuterRadius };
 
-                rlTexCoord2f(shapeRect.x/texShapes.width, (shapeRect.y + shapeRect.height)/texShapes.height);
+                rlTexCoord2f(shapeRect.x, shapeRect.y + shapeRect.height);
                 rlVertex2f(cap2FirstInnerVertex.x, cap2FirstInnerVertex.y);
 
-                rlTexCoord2f(shapeRect.x/texShapes.width, shapeRect.y/texShapes.height);
+                rlTexCoord2f(shapeRect.x, shapeRect.y);
                 rlVertex2f(cap2SecondInnerVertex.x, cap2SecondInnerVertex.y);
 
-                rlTexCoord2f((shapeRect.x + shapeRect.width)/texShapes.width, shapeRect.y/texShapes.height);
+                rlTexCoord2f(shapeRect.x + shapeRect.width, shapeRect.y);
                 rlVertex2f(cap2SecondOuterVertex.x, cap2SecondOuterVertex.y);
 
-                rlTexCoord2f((shapeRect.x + shapeRect.width)/texShapes.width, (shapeRect.y + shapeRect.height)/texShapes.height);
+                rlTexCoord2f(shapeRect.x + shapeRect.width, shapeRect.y + shapeRect.height);
                 rlVertex2f(cap2FirstOuterVertex.x, cap2FirstOuterVertex.y);
 
                 if (capsIntersect)
                 {
                     // Cap 1
-                    rlTexCoord2f(shapeRect.x/texShapes.width, (shapeRect.y + shapeRect.height)/texShapes.height);
+                    rlTexCoord2f(shapeRect.x, shapeRect.y + shapeRect.height);
                     rlVertex2f(cap1SecondInnerVertex.x, cap1SecondInnerVertex.y);
 
-                    rlTexCoord2f(shapeRect.x/texShapes.width, shapeRect.y/texShapes.height);
+                    rlTexCoord2f(shapeRect.x, shapeRect.y);
                     rlVertex2f(cap1SecondInnerVertex.x, cap1SecondInnerVertex.y);
 
-                    rlTexCoord2f((shapeRect.x + shapeRect.width)/texShapes.width, shapeRect.y/texShapes.height);
+                    rlTexCoord2f(shapeRect.x + shapeRect.width, shapeRect.y);
                     rlVertex2f(cap1SecondOuterVertex.x, cap1SecondOuterVertex.y);
 
-                    rlTexCoord2f((shapeRect.x + shapeRect.width)/texShapes.width, (shapeRect.y + shapeRect.height)/texShapes.height);
+                    rlTexCoord2f(shapeRect.x + shapeRect.width, shapeRect.y + shapeRect.height);
                     rlVertex2f(capIntersectionVertex.x, capIntersectionVertex.y);
 
                     // Cap 2
-                    rlTexCoord2f(shapeRect.x/texShapes.width, (shapeRect.y + shapeRect.height)/texShapes.height);
+                    rlTexCoord2f(shapeRect.x, shapeRect.y + shapeRect.height);
                     rlVertex2f(cap2SecondInnerVertex.x, cap2SecondInnerVertex.y);
 
-                    rlTexCoord2f(shapeRect.x/texShapes.width, shapeRect.y/texShapes.height);
+                    rlTexCoord2f(shapeRect.x, shapeRect.y);
                     rlVertex2f(capIntersectionVertex.x, capIntersectionVertex.y);
 
-                    rlTexCoord2f((shapeRect.x + shapeRect.width)/texShapes.width, shapeRect.y/texShapes.height);
+                    rlTexCoord2f(shapeRect.x + shapeRect.width, shapeRect.y);
                     rlVertex2f(cap2SecondOuterVertex.x, cap2SecondOuterVertex.y);
 
-                    rlTexCoord2f((shapeRect.x + shapeRect.width)/texShapes.width, (shapeRect.y + shapeRect.height)/texShapes.height);
+                    rlTexCoord2f(shapeRect.x + shapeRect.width, shapeRect.y + shapeRect.height);
                     rlVertex2f(cap2SecondInnerVertex.x, cap2SecondInnerVertex.y);
                 }
             }
